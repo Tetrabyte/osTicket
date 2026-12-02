@@ -235,7 +235,7 @@ if($ticket->isOverdue())
                 <?php
                 }
 
-                if ($role->hasPerm(Ticket::PERM_REPLY) && $thread && $ticket->getId() == $thread->getObjectId()) {
+                if ($role->hasPerm(Ticket::PERM_EDIT) && $thread && $ticket->getId() == $thread->getObjectId()) {
                     ?>
                 <li>
 
@@ -257,13 +257,13 @@ if($ticket->isOverdue())
                         <li><a class="confirm-action" id="ticket-banemail"
                             href="#banemail"><i class="icon-ban-circle"></i> <?php echo sprintf(
                                 Format::htmlchars(__('Ban Email <%s>')),
-                                $ticket->getEmail()); ?></a></li>
+                                Format::htmlchars($ticket->getEmail())); ?></a></li>
                 <?php
                      } elseif($unbannable) { ?>
                         <li><a  class="confirm-action" id="ticket-banemail"
                             href="#unbanemail"><i class="icon-undo"></i> <?php echo sprintf(
                                 Format::htmlchars(__('Unban Email <%s>')),
-                                $ticket->getEmail()); ?></a></li>
+                                Format::htmlchars($ticket->getEmail())); ?></a></li>
                     <?php
                      }
                   }
@@ -454,13 +454,13 @@ if($ticket->isOverdue())
                 <tr>
                     <th><?php echo __('Email'); ?>:</th>
                     <td>
-                        <span id="user-<?php echo $ticket->getOwnerId(); ?>-email"><?php echo $ticket->getEmail(); ?></span>   <button class='btn btn-success btn-sm' onclick="CopyToClipboard('user-<?php echo $ticket->getOwnerId(); ?>-email')" style="--bs-btn-padding-y: .25rem !important; --bs-btn-padding-x: .5rem !important; "><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+                        <span id="user-<?php echo $ticket->getOwnerId(); ?>-email"><?php echo Format::htmlchars($ticket->getEmail()); ?></span>   <button class='btn btn-success btn-sm' onclick="CopyToClipboard('user-<?php echo $ticket->getOwnerId(); ?>-email')" style="--bs-btn-padding-y: .25rem !important; --bs-btn-padding-x: .5rem !important; "><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
   <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
   <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
 </svg></button>  <?php if (!empty($ticket->getPhoneNumber())) { ?><button class='btn btn-warning btn-sm' onclick="location.href='tel://<?php echo $ticket->getPhoneNumber(); ?>'" style="--bs-btn-padding-y: .25rem !important; --bs-btn-padding-x: .5rem !important; "><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-telephone" viewBox="0 0 16 16">
   <path d="M3.654 1.328a.678.678 0 0 0-1.015-.063L1.605 2.3c-.483.484-.661 1.169-.45 1.77a17.6 17.6 0 0 0 4.168 6.608 17.6 17.6 0 0 0 6.608 4.168c.601.211 1.286.033 1.77-.45l1.034-1.034a.678.678 0 0 0-.063-1.015l-2.307-1.794a.68.68 0 0 0-.58-.122l-2.19.547a1.75 1.75 0 0 1-1.657-.459L5.482 8.062a1.75 1.75 0 0 1-.46-1.657l.548-2.19a.68.68 0 0 0-.122-.58zM1.884.511a1.745 1.745 0 0 1 2.612.163L6.29 2.98c.329.423.445.974.315 1.494l-.547 2.19a.68.68 0 0 0 .178.643l2.457 2.457a.68.68 0 0 0 .644.178l2.189-.547a1.75 1.75 0 0 1 1.494.315l2.306 1.794c.829.645.905 1.87.163 2.611l-1.034 1.034c-.74.74-1.846 1.065-2.877.702a18.6 18.6 0 0 1-7.01-4.42 18.6 18.6 0 0 1-4.42-7.009c-.362-1.03-.037-2.137.703-2.877z"/>
   </svg> <?php echo $ticket->getPhoneNumber(); ?></button> <?php } ?>
-  <a class='btn btn-primary btn-sm no-pjax' target="_blank" href='https://tickets.remoteit.co.uk/scp/UserSearch.php?keyword=<?php echo $ticket->getEmail(); ?>' style="--bs-btn-padding-y: .25rem !important; --bs-btn-padding-x: .5rem !important; ">
+  <a class='btn btn-primary btn-sm no-pjax' target="_blank" href='https://tickets.remoteit.co.uk/scp/UserSearch.php?keyword=<?php echo urlencode($ticket->getEmail()); ?>' style="--bs-btn-padding-y: .25rem !important; --bs-btn-padding-x: .5rem !important; ">
   <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-search" viewBox="0 0 16 16">
   <path d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001q.044.06.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1 1 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0"/>
 </svg>
@@ -938,7 +938,7 @@ if ($errors['err'] && isset($_POST['a'])) {
                      <div>
                         <span style="margin: 10px 5px 1px 0;" class="faded pull-left"><?php echo __('Select or Add New Collaborators'); ?>&nbsp;</span>
                         <?php
-                        if ($role->hasPerm(Ticket::PERM_REPLY) && $thread && $ticket->getId() == $thread->getObjectId()) { ?>
+                        if ($role->hasPerm(Ticket::PERM_EDIT) && $thread && $ticket->getId() == $thread->getObjectId()) { ?>
                         <span class="action-button pull-left" style="margin: 2px  0 5px 20px;"
                             data-dropdown="#action-dropdown-collaborators"
                             data-placement="bottom"
@@ -958,7 +958,7 @@ if ($errors['err'] && isset($_POST['a'])) {
                          <span class="error">&nbsp;&nbsp;<?php echo $errors['ccs']; ?></span>
                         </div>
                         <?php
-                        if ($role->hasPerm(Ticket::PERM_REPLY) && $thread && $ticket->getId() == $thread->getObjectId()) { ?>
+                        if ($role->hasPerm(Ticket::PERM_EDIT) && $thread && $ticket->getId() == $thread->getObjectId()) { ?>
                         <div id="action-dropdown-collaborators" class="action-dropdown anchor-right">
                           <ul>
                              <li><a class="manage-collaborators"
@@ -986,7 +986,7 @@ if ($errors['err'] && isset($_POST['a'])) {
                                           'selected="selected"' : '',
                                           $c->isActive() ?
                                           'active' : 'disabled',
-                                          $c->getName());
+                                          Format::htmlchars($c->getName()));
                               }
                           }
                           ?>
@@ -1315,11 +1315,11 @@ if ($errors['err'] && isset($_POST['a'])) {
         <?php echo __('Are you sure you want to flag the ticket as <font color="red"><b>overdue</b></font>?');?>
     </p>
     <p class="confirm-action" style="display:none;" id="banemail-confirm">
-        <?php echo sprintf(__('Are you sure you want to <b>ban</b> %s?'), $ticket->getEmail());?> <br><br>
+        <?php echo sprintf(__('Are you sure you want to <b>ban</b> %s?'), Format::htmlchars($ticket->getEmail()));?> <br><br>
         <?php echo __('New tickets from the email address will be automatically rejected.');?>
     </p>
     <p class="confirm-action" style="display:none;" id="unbanemail-confirm">
-        <?php echo sprintf(__('Are you sure you want to <b>remove</b> %s from ban list?'), $ticket->getEmail()); ?>
+        <?php echo sprintf(__('Are you sure you want to <b>remove</b> %s from ban list?'), Format::htmlchars($ticket->getEmail())); ?>
     </p>
     <p class="confirm-action" style="display:none;" id="release-confirm">
         <?php echo sprintf(__('Are you sure you want to <b>unassign</b> ticket from <b>%s</b>?'), $ticket->getAssigned()); ?>

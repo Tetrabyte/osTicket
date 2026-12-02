@@ -215,21 +215,22 @@ JS
         if (!$entry)
             return false;
 
-        // Move the attachments to the new entry. Skip any file already
-        // attached to the new entry (e.g. an inline image re-embedded in
-        // the edited body may have already registered itself against
-        // $entry) - ost_attachment has a UNIQUE KEY on (file_id, object_id)
-        // regardless of type, so attempting to move a duplicate fatals the
-        // whole edit with an InconsistentModelException.
-        $moved = $old->attachments->filter(array(
+        // The new body may cite a file already attached to the old entry.
+        // ThreadEntry::create() attaches cited files before we move the old
+        // non-inline attachments, so discard those new links and keep the
+        // original links (including their names and non-inline status).
+        $attachments = $old->attachments->filter(array(
             'inline' => false,
         ));
-        $existing_file_ids = array();
-        foreach ($entry->attachments as $a)
-            $existing_file_ids[] = $a->file_id;
-        if ($existing_file_ids)
-            $moved = $moved->exclude(array('file_id__in' => $existing_file_ids));
-        $moved->update(array(
+        $fileIds = array_column(
+            $attachments->copy()->values_flat('file_id')->all(), 0);
+        if ($fileIds)
+            $entry->attachments->filter(array(
+                'file_id__in' => $fileIds,
+            ))->delete();
+
+        // Move the remaining attachments to the new entry
+        $attachments->update(array(
             'object_id' => $entry->id
         ));
 
