@@ -18,10 +18,11 @@
             </div>
             <div class="modal-body">
                 <form action='/scp/includes/notes.php' method="post" autocomplete="off" id="addNoteForm">
+                <?php csrf_token(); ?>
                 <input type="hidden" name="id_note" value="<?php echo $id_note ?>">    
                 <div class="mb-4">
                         <label for="noteText">Note Text</label>
-                        <textarea class="form-control" id="noteText" name="noteText" rows="3"><?php echo $text ?></textarea>
+                        <textarea class="form-control" id="noteText" name="noteText" rows="3"><?php echo $text_edit ?></textarea>
                     </div>
                     <div class="row">
                         <div class="col-md mb-4">

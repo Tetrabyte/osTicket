@@ -10,6 +10,8 @@ require('staff.inc.php');
 // Contact authorisation flags + authorised-contacts link: one shared implementation,
 // also used by the ticket page (include/plugins/tbyte-contact-flags).
 require_once(INCLUDE_DIR.'tbyte.contactauth.php');
+// Sticky-note validation and safe rendering (SR-113): the one place that decides what a note may contain and how it is shown.
+require_once('includes/notes_lib.php');
 
 function run_search ($keyword) {
 	
@@ -434,14 +436,15 @@ function update_contacts($UserId) {
 }
 
 function company_notes($id) {
-    $query = "SELECT * FROM notes WHERE id = '$id' AND type = 'c' ORDER BY priority ASC, id_note ASC";
+    $query = "SELECT * FROM notes WHERE id = " . (int)$id . " AND type = 'c' ORDER BY priority ASC, id_note ASC";
     $commit = db_query($query, $logError = true, $buffered = true);
     while ($commit && ($row = $commit->fetch_assoc())) {
         if (strtotime($row['expiry']) >= strtotime('today')) {
-			$colour = $row['colour'];
-			$text = htmlspecialchars_decode($row['text']);
-			$expiry = $row['expiry'];
-			$id_note = $row['id_note'];
+			$colour = notes_colour_class($row['colour']);          // SR-113: colour is only ever one of the 8 allowed classes
+			$text = notes_render_text($row['text']);               // allow-listed HTML only (b, i, u, lists, br, http(s) links); anything else shows as text
+			$text_edit = notes_edit_text($row['text']);            // escaped raw text for the edit box
+			$expiry = htmlspecialchars((string)$row['expiry'], ENT_QUOTES, 'UTF-8');
+			$id_note = (int)$row['id_note'];
 			echo '
 			<div class="d-flex justify-content-between align-items-center">
 				<div class="col-md-1"></div>
@@ -455,14 +458,15 @@ function company_notes($id) {
     }
 }
 function user_notes($id) {
-    $query = "SELECT * FROM notes WHERE id = '$id' AND type = 'u' ORDER BY priority ASC, id_note ASC";
+    $query = "SELECT * FROM notes WHERE id = " . (int)$id . " AND type = 'u' ORDER BY priority ASC, id_note ASC";
     $commit = db_query($query, $logError = true, $buffered = true);
     while ($commit && ($row = $commit->fetch_assoc())) {
         if (strtotime($row['expiry']) >= strtotime('today')) {
-			$colour = $row['colour'];
-			$text = htmlspecialchars_decode($row['text']);
-			$expiry = $row['expiry'];
-			$id_note = $row['id_note'];
+			$colour = notes_colour_class($row['colour']);          // SR-113: colour is only ever one of the 8 allowed classes
+			$text = notes_render_text($row['text']);               // allow-listed HTML only (b, i, u, lists, br, http(s) links); anything else shows as text
+			$text_edit = notes_edit_text($row['text']);            // escaped raw text for the edit box
+			$expiry = htmlspecialchars((string)$row['expiry'], ENT_QUOTES, 'UTF-8');
+			$id_note = (int)$row['id_note'];
 			echo '
 			<div class="d-flex justify-content-between align-items-center">
 				<div class="col-md-1"></div>

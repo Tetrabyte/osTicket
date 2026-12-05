@@ -1,0 +1,5 @@
+# SR-113: these files are only ever INCLUDED by scp/UserSearch.php / notes.php. They must not be requestable directly.
+# (notes.php itself stays reachable: the staff forms post to it, and it now requires a staff login + CSRF token.)
+<FilesMatch "^(note_add_modal|note_edit_modal|notes_lib)\.php$">
+    Require all denied
+</FilesMatch>
