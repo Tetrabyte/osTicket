@@ -10,6 +10,8 @@ return array(
     // A reply puts any status back to Open EXCEPT these (the ticket is refused with "closed and locked, open a new ticket"):
     'locked_status_ids'   => array(10),
     'locked_status_names' => array('Closed-Locked'),
+    // Tickets closed for longer than this many days are ARCHIVED: customers can read and reference them but never reply to or reopen them (search shows them separately):
+    'archive_days' => 30,
     // Statuses meaning "waiting for the customer" (shown as waiting_on = customer):
     'customer_wait_status_names' => array('Awaiting Customer'),
     // New tickets opened through the MCP (leave unset to use osTicket's defaults): help topic id and department id.

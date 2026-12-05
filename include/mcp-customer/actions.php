@@ -104,6 +104,22 @@ class McpCustomerApi {
         return ($st && in_array(strtolower($st->getName()), $names, true)) ? 'customer' : 'tetrabyte';
     }
 
+    /** Tickets closed for longer than this many days are ARCHIVED: readable and referenceable, never replied to or reopened. */
+    static function archiveDays() {
+        return max(1, (int) (self::$cfg['archive_days'] ?? 30));
+    }
+
+    static function cutoff() {
+        return gmdate('Y-m-d H:i:s', time() - self::archiveDays() * 86400);
+    }
+
+    static function archived($t) {
+        if (!$t->isClosed()) return false;
+        $c = $t->getCloseDate();
+        $ts = $c ? strtotime($c . ' UTC') : false;
+        return $ts !== false && $ts < time() - self::archiveDays() * 86400;
+    }
+
     static function locked($t) {
         $st = $t->getStatus();
         $ids = array_map('intval', (array) (self::$cfg['locked_status_ids'] ?? array(10)));
@@ -120,6 +136,8 @@ class McpCustomerApi {
             'state' => $st ? $st->getState() : '',
             'waiting_on' => self::waitingOn($t),
             'locked' => self::locked($t),
+            'archived' => self::archived($t),
+            'closed' => $t->isClosed() ? self::iso($t->getCloseDate()) : null,
             'created' => self::iso($t->getCreateDate()),
             'last_updated' => self::iso($t->getEffectiveDate()),
             'opened_by' => (string) $t->getName(),
@@ -145,12 +163,12 @@ class McpCustomerApi {
             'is_primary_contact' => (bool) $user->isPrimaryContact(), 'sees_organisation_tickets' => (bool) $client->canSeeOrgTickets());
     }
 
-    /** The tickets this customer may see - the same three sources the portal's ticket list unions (own, collaborator if enabled, organisation if allowed). */
-    static function visible($user, $client, $state) {
+    /** The tickets this customer may see - the same three sources the portal's ticket list unions (own, collaborator if enabled, organisation if allowed). $extra = more ORM filters. */
+    static function visible($user, $client, array $extra) {
         global $cfg;
         $basic = Ticket::objects();
-        if ($state === 'open' || $state === 'closed')
-            $basic->filter(array('status__state' => $state));
+        if ($extra)
+            $basic->filter($extra);
         $uid = (int) $user->getId();
         $visibility = $basic->copy()->values_flat('ticket_id')->filter(array('user_id' => $uid));
         if ($cfg->collaboratorTicketsVisibility())
@@ -160,10 +178,11 @@ class McpCustomerApi {
         return Ticket::objects()->filter(array('ticket_id__in' => $visibility))->order_by('-lastupdate');
     }
 
+    /** scope "recent" = open tickets AND tickets closed within the archive window (default 30 days); scope "archive" = tickets closed longer ago. Keeps current work and old history apart. */
     static function listTickets($req) {
         list($user, $client) = self::identity($req);
-        $state = strtolower((string) ($req['state'] ?? 'open'));
-        if (!in_array($state, array('open', 'closed', 'all'), true)) $state = 'open';
+        $scope = strtolower((string) ($req['scope'] ?? 'recent'));
+        if (!in_array($scope, array('recent', 'archive'), true)) $scope = 'recent';
         $limit = max(1, min(self::LIST_MAX, (int) ($req['limit'] ?? 20)));
         $offset = max(0, min(5000, (int) ($req['offset'] ?? 0)));
         $words = array();
@@ -172,14 +191,23 @@ class McpCustomerApi {
             if ($w !== '' && count($words) < 6) $words[] = mb_substr($w, 0, 60);
         }
         $waiting = !empty($req['waiting_on_me']);
-        $qs = self::visible($user, $client, $state);
+        $cut = self::cutoff();
+        $sets = $scope === 'archive'
+            ? array(array('status__state' => 'closed', 'closed__lt' => $cut))
+            : array(array('status__state' => 'open'), array('status__state' => 'closed', 'closed__gte' => $cut));
+        $rows = array();
+        foreach ($sets as $f) {
+            $n = 0;
+            foreach (self::visible($user, $client, $f)->limit(self::SEARCH_SCAN_MAX) as $t) {
+                if (++$n > self::SEARCH_SCAN_MAX) break;
+                $rows[] = array(strtotime(((string) $t->getEffectiveDate()) . ' UTC') ?: 0, $t);
+            }
+        }
+        usort($rows, function ($a, $b) { return $b[0] <=> $a[0]; });                // most recently updated first
         $items = array();
-        $scan = ($words || $waiting) ? self::SEARCH_SCAN_MAX : $limit + 1;
-        $n = 0;
         $skipped = 0;
-        foreach ($qs->limit($words || $waiting ? self::SEARCH_SCAN_MAX : $offset + $limit + 1) as $t) {
-            if (++$n > $scan + (($words || $waiting) ? 0 : $offset)) break;
-            $s = self::summary($t);
+        foreach ($rows as $r) {
+            $s = self::summary($r[1]);
             if ($waiting && $s['waiting_on'] !== 'customer') continue;
             if ($words) {
                 $hay = mb_strtolower($s['number'] . ' ' . $s['subject']);
@@ -191,8 +219,7 @@ class McpCustomerApi {
             $items[] = $s;
             if (count($items) > $limit) break;
         }
-        $more = count($items) > $limit;
-        return array('tickets' => array_slice($items, 0, $limit), 'has_more' => $more, 'offset' => $offset,
+        return array('scope' => $scope, 'archive_days' => self::archiveDays(), 'tickets' => array_slice($items, 0, $limit), 'has_more' => count($items) > $limit, 'offset' => $offset,
             'sees_organisation_tickets' => (bool) $client->canSeeOrgTickets(), 'searched_subject_and_number_only' => (bool) $words);
     }
 
@@ -253,6 +280,8 @@ class McpCustomerApi {
         $t = self::ticketFor($req, $client);
         if (self::locked($t))
             throw new McpCustomerError(409, 'locked', 'This ticket is closed and locked, so it cannot be replied to. Please open a new ticket.');
+        if (self::archived($t))
+            throw new McpCustomerError(409, 'archived', 'This ticket was closed more than ' . self::archiveDays() . ' days ago and is archived, so it cannot be replied to or reopened. Open a new ticket and mention ' . $t->getNumber() . ' in it.');
         list($text, $err) = mcpc_compose($req['message'] ?? '');
         if ($err) throw new McpCustomerError(400, 'bad_message', $err);
         $files = self::checkFiles($req['files'] ?? null);
@@ -286,8 +315,19 @@ class McpCustomerApi {
         global $cfg;
         $subject = mcpc_subject($req['subject'] ?? '');
         if ($subject === null) throw new McpCustomerError(400, 'bad_subject', 'A subject of up to ' . MCPC_MAX_SUBJECT . ' characters is required.');
+        $related = array();
+        foreach ((array) ($req['related_tickets'] ?? array()) as $rn) {
+            if (count($related) >= 5) break;
+            $rn = ltrim((string) $rn, '#');
+            if (!mcpc_valid_number($rn)) throw new McpCustomerError(400, 'bad_related', 'A related ticket number is not valid.');
+            $rt = Ticket::lookupByNumber($rn);
+            if (!$rt || !$rt->checkUserAccess($client)) throw new McpCustomerError(404, 'not_found', 'Related ticket ' . $rn . ' was not found.');
+            $related[] = $rt->getNumber() . ($rt->isClosed() ? ' (closed)' : '');
+        }
         list($text, $err) = mcpc_compose($req['message'] ?? '');
         if ($err) throw new McpCustomerError(400, 'bad_message', $err);
+        if ($related)
+            $text = substr($text, 0, -strlen("\n\n" . MCPC_FOOTER)) . "\n\nRelated earlier tickets: " . implode(', ', $related) . "\n\n" . MCPC_FOOTER;
         $files = self::checkFiles($req['files'] ?? null);
         $data = array('name' => (string) $user->getName(), 'email' => strtolower(trim((string) $req['email'])), 'subject' => $subject, 'message' => new TextThreadEntryBody($text),
             'source' => 'API', 'ip' => (string) ($_SERVER['REMOTE_ADDR'] ?? ''));
@@ -321,7 +361,7 @@ class McpCustomerApi {
 
     /** No data: checks that every osTicket class/method this file relies on exists in this version, so a mismatch is found at deployment, not by a customer. */
     static function selftest() {
-        $need = array('Ticket' => array('lookupByNumber', 'checkUserAccess', 'postMessage', 'getClientThread', 'getStatus', 'getStatusId', 'isClosed', 'setStatus', 'getNumber', 'getSubject', 'getCreateDate', 'getEffectiveDate', 'getName'),
+        $need = array('Ticket' => array('lookupByNumber', 'checkUserAccess', 'postMessage', 'getClientThread', 'getStatus', 'getStatusId', 'isClosed', 'setStatus', 'getNumber', 'getSubject', 'getCreateDate', 'getEffectiveDate', 'getName', 'getCloseDate', 'isClosed'),
             'User' => array('lookupByEmail', 'getOrgId', 'getOrganization', 'isPrimaryContact', 'canSeeOrgTickets', 'getName', 'getId'),
             'EndUser' => array('getId'), 'ThreadEntry' => array('getType', 'getBody', 'getName', 'getCreateDate', 'getAttachments', 'getUserId'),
             'Attachment' => array('getFilename', 'getFile', 'getId'), 'AttachmentFile' => array('getSize', 'getType', 'getData'), 'Format' => array('html2text'));

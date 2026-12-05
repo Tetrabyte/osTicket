@@ -14,6 +14,7 @@ organisation id(s) allowed for that tenant (from the Tbyte Portal); the customer
 * Only thread entries of type M (customer) and R (staff reply) are returned - never notes, never events. No assignee, department, SLA or internal fields.
 * A reply is posted through `Ticket::postMessage` (the portal's own path): staff alerts, last-updated and reopen happen as for a portal reply; the ticket is left Open unless it is
   Closed-Locked (then refused). Every post ends with `[VIA MCP SERVER]`, added here after removing any copy sent by the caller. Repeat of the same text within 5 minutes refused.
+* **Archive rule:** a ticket closed for more than `archive_days` (default 30) is archived: `get` still shows it (flagged `archived`), but a reply is refused with "open a new ticket and mention it" - it is never reopened. `list` has two scopes: `recent` (open + closed within the window) and `archive` (older). A new ticket may cite up to 5 earlier tickets the customer can see (`related_tickets`).
 * Limits: 10,000 characters of text, 3 attachments / 10 MB, extension allow-list, 20 MB request.
 
 ## Deploy
