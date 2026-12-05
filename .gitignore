@@ -25,3 +25,6 @@ include/ost-config-old.php
 
 # Secrets - never commit
 .env
+
+# Customer ticket MCP: shared secret + allow-list (created on the server, never committed)
+/include/ost-mcp-customer.php
