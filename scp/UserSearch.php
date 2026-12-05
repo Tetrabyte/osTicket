@@ -12,6 +12,7 @@ require('staff.inc.php');
 require_once(INCLUDE_DIR.'tbyte.contactauth.php');
 // Sticky-note validation and safe rendering (SR-113): the one place that decides what a note may contain and how it is shown.
 require_once('includes/notes_lib.php');
+require_once('includes/usersearch_lib.php');   // SR-137: escaping, validation and the four updates
 
 function run_search ($keyword) {
 	
@@ -74,6 +75,7 @@ function run_search ($keyword) {
 }
 
 function run_idsearch ($UserId) {
+	$UserId = (int)$UserId;   // SR-137: the id is pasted into the SQL below
 	
 	$query = "	SELECT
 					ost_user.`id` AS UserId,
@@ -123,6 +125,7 @@ function run_idsearch ($UserId) {
 function run_telsearch ($Tel) {
 
 $Tel = preg_replace('/\s+/', '', $Tel);
+	$Tel = db_input($Tel, false);   // SR-137: escaped (no quotes added): it is placed inside quotes below
 	
 	$query = "	SELECT
 					ost_user.`id` AS UserId,
@@ -233,6 +236,7 @@ function ticketstatusid2rowbgcolor($status_id) {
 }
 
 function getopenusertickets($UserId) {
+    $UserId = (int)$UserId;   // SR-137
     $query = "
     SELECT
         ost_ticket.ticket_id AS TicketId,
@@ -272,6 +276,7 @@ function getopenusertickets($UserId) {
 }
 
 function getclosedusertickets($UserId) {
+    $UserId = (int)$UserId;   // SR-137
 	$query = "
 	SELECT
 		ost_ticket.ticket_id AS TicketId,
@@ -321,6 +326,7 @@ function getclosedusertickets($UserId) {
 }
 
 function getopenorgtickets($OrgId, $UserId) {
+    $OrgId = (int)$OrgId; $UserId = (int)$UserId;   // SR-137
 
 	$query = "
 	SELECT
@@ -372,6 +378,7 @@ function getopenorgtickets($OrgId, $UserId) {
 }	
 
 function getclosedorgtickets($OrgId) {
+    $OrgId = (int)$OrgId;   // SR-137
 
 	$query = "
 	SELECT
@@ -422,10 +429,11 @@ function getclosedorgtickets($OrgId) {
 }		
 
 function update_contacts($UserId) {
+    $UserId = (int)$UserId;   // SR-137
 	$check_user_query = "SELECT id FROM contact WHERE id = ".$UserId;
 	$check_user_result = db_query($check_user_query);
 
-	if ($check_user_result && mysqli_num_rows($check_user_result) > 0) {
+	if ($check_user_result && us_rows($check_user_result) > 0) {
 		$update_query = "UPDATE contact SET date = NOW() WHERE id = '$UserId'";
 		$contact = db_query($update_query);
 	} else {
@@ -565,134 +573,16 @@ function phpsubmitter($name, $email, $phone, $subject, $message, $notes) {
 }
 
 
-if( (isset($_GET['UserNumber']) OR isset($_GET['UserNotes']) OR isset($_GET['OrgNotes']) OR isset($_GET['OrgPhone'])) AND (isset($_GET['UserId']))  ) {
-	
-	### Update User Number
-	if( isset($_GET['UserNumber']) AND $_GET['UserNumber'] != "" ) {
-		$UserNumber = str_replace(" ","",$_GET['UserNumber']);
-		$UserNumber = str_replace("+44","0",$UserNumber);
-		$query = 'UPDATE 
-					ost_user__cdata 
-				SET 
-					`phone` = "'.$UserNumber.'" 
-				WHERE 
-					`user_id` = "'.$_GET['UserId'].'"';
-		$query2 = '	UPDATE 
-						ost_form_entry_values 
-					INNER JOIN 
-					ost_form_entry 
-					ON 
-					ost_form_entry_values.entry_id = ost_form_entry.id
-						INNER JOIN 
-						ost_user
-						ON 
-						ost_form_entry.object_id = ost_user.id	 
-					SET `value` = "'.$UserNumber.'" 
-					WHERE
-						ost_user.id = "'.$_GET['UserId'].'" AND 
-						ost_form_entry.form_id = 1 AND 
-						ost_form_entry.object_type = "U" AND 
-						ost_form_entry_values.field_id = 3';			
-		$commit = db_query($query, $logError=true, $buffered=true);	
-		$commit = db_query($query2, $logError=true, $buffered=true);
+// SR-137 (2026-12-05): the four updates (user phone / notes, organisation phone / notes) used to run from GET parameters pasted into SQL, with no CSRF check.
+// They are now POST forms: scp/staff.inc.php has already checked the staff login and the CSRF token, and every value is validated and bound as a parameter.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['UserNumber']) || isset($_POST['UserNotes']) || isset($_POST['OrgNotes']) || isset($_POST['OrgPhone']))) {
+	$us_result = us_handle_update($_POST, function ($sql, $types, $params) { return us_stmt_exec('db_prepare', $sql, $types, $params); });
+	if (!$us_result['ok']) {
+		Http::response($us_result['code'], $us_result['msg']);
+		exit;
 	}
-	
-	### Update User Notes
-	if( isset($_GET['UserNotes']) AND $_GET['UserNotes'] != "" ) {
-		$UserNotesHTML = str_replace(PHP_EOL,"<br />",$_GET['UserNotes']);
-		$UserNotesHTML = str_replace('"',"'",$UserNotesHTML);
-		$UserNotesHTML = "<p>".$UserNotesHTML."</p>";
-		$query = '	UPDATE 
-						ost_user__cdata 
-					SET 
-						`notes` = "'.$UserNotesHTML.'" 
-					WHERE 
-						`user_id` = "'.$_GET['UserId'].'"';
-		$query2 = '	UPDATE 
-						ost_form_entry_values 
-					INNER JOIN 
-					ost_form_entry 
-					ON 
-					ost_form_entry_values.entry_id = ost_form_entry.id
-						INNER JOIN 
-						ost_user
-						ON 
-						ost_form_entry.object_id = ost_user.id	 
-					SET `value` = "'.$UserNotesHTML.'" 
-					WHERE
-						ost_user.id = "'.$_GET['UserId'].'" AND 
-						ost_form_entry.form_id = 1 AND 
-						ost_form_entry.object_type = "U" AND 
-						ost_form_entry_values.field_id = 4';
-		
-		#echo $query."<br/>";
-		#echo $query2."<br/>";
-		$commit = db_query($query, $logError=true, $buffered=true);	
-		$commit = db_query($query2, $logError=true, $buffered=true);		
-	}
-	
-	### Update Org Phone
-	if( isset($_GET['OrgId']) AND isset($_GET['OrgPhone']) AND $_GET['OrgPhone'] != "" ) {
-		$OrgNumber = str_replace(" ","",$_GET['OrgPhone']);
-		$OrgNumber = str_replace("+44","0",$OrgNumber);
-		$query = '	UPDATE 
-						ost_organization__cdata 
-					SET 
-						`phone` = "'.$OrgNumber.'" 
-					WHERE 
-						`org_id` = "'.$_GET['OrgId'].'"';
-		$query2 = '	UPDATE 
-						ost_form_entry_values 
-					INNER JOIN 
-					ost_form_entry 
-					ON 
-					ost_form_entry_values.entry_id = ost_form_entry.id
-						INNER JOIN 
-						ost_organization
-						ON 
-						ost_form_entry.object_id = ost_organization.id	 
-					SET `value` = "'.$OrgNumber.'" 
-					WHERE
-						ost_organization.id = "'.$_GET['OrgId'].'" 
-						AND ost_form_entry.form_id = 4 
-						AND ost_form_entry.object_type = "O" 
-						AND ost_form_entry_values.field_id = 29';
-		#echo $query."<br/>";
-		#echo $query2."<br/>";
-		$commit = db_query($query, $logError=true, $buffered=true);	
-		$commit = db_query($query2, $logError=true, $buffered=true);		
-	}
-	
-	### Update Org Notes
-	if( isset($_GET['OrgId']) AND isset($_GET['OrgNotes']) AND $_GET['OrgNotes'] != "" ) {
-		$OrgNotesHTML = str_replace(PHP_EOL,"<br />",$_GET['OrgNotes']);
-		$OrgNotesHTML = str_replace('"',"'",$OrgNotesHTML);
-		$OrgNotesHTML = "<p>".$OrgNotesHTML."</p>";
-		$query = '	UPDATE 
-						ost_organization__cdata 
-					SET 
-						`notes` = "'.$OrgNotesHTML.'" 
-					WHERE 
-						`org_id` = "'.$_GET['OrgId'].'"';
-		$query2 = '	UPDATE 
-						ost_form_entry_values 
-					INNER JOIN 
-					ost_form_entry 
-					ON 
-					ost_form_entry_values.entry_id = ost_form_entry.id
-						INNER JOIN 
-						ost_organization
-						ON 
-						ost_form_entry.object_id = ost_organization.id	 
-					SET `value` = "'.$OrgNotesHTML.'" 
-					WHERE
-						ost_organization.id = "'.$_GET['OrgId'].'" 
-						AND ost_form_entry.form_id = 4 
-						AND ost_form_entry.object_type = "O" 
-						AND ost_form_entry_values.field_id = 31';
-		$commit = db_query($query, $logError=true, $buffered=true);	
-		$commit = db_query($query2, $logError=true, $buffered=true);		
-	}
+	header('Location: UserSearch.php?UserId=' . (int)$us_result['user_id']);
+	exit;
 }
 
 ?>
@@ -753,7 +643,7 @@ body {
 				<form role="form" method="GET" class="form">
 					<div class="row g-3" style="padding-bottom:5px">
 						<div class="input-group mb-3">
-							<input type="text" class="form-control searchbox" id="keyword" name="keyword" <?php if ( isset($_GET['keyword']) ) { echo 'value="'.$_GET['keyword'].'" ';} ?> autofocus>
+							<input type="text" class="form-control searchbox" id="keyword" name="keyword" <?php if ( isset($_GET['keyword']) ) { echo 'value="'.us_h($_GET['keyword']).'" ';} ?> autofocus>
 							<button type="submit" class="btn btn-primary btn-lg">Search</button>
 						</div>
 					</div>
@@ -790,7 +680,7 @@ body {
 								$commit = run_telsearch($_GET['tel']);
 							}
 
-							if ( ( ( isset($_GET['UserId']) AND $_GET['UserId'] != "" ) OR ( (isset($_GET['keyword']) AND $_GET['keyword'] != "") ) OR (isset($_GET['tel']) AND $_GET['tel'] != "") ) AND mysqli_num_rows($commit) > 0 ) 
+							if ( ( ( isset($_GET['UserId']) AND $_GET['UserId'] != "" ) OR ( (isset($_GET['keyword']) AND $_GET['keyword'] != "") ) OR (isset($_GET['tel']) AND $_GET['tel'] != "") ) AND us_rows($commit) > 0 ) 
 							{	
 						
 						?>
@@ -798,7 +688,7 @@ body {
 						<table class="table usersearch">
 							<thead>
 								<tr>
-									<?php if ( mysqli_num_rows($commit) == 1 ) {echo '<th scope="col">Open Ticket</th>';} else {echo '<th scope="col">Select</th>';} ?>
+									<?php if ( us_rows($commit) == 1 ) {echo '<th scope="col">Open Ticket</th>';} else {echo '<th scope="col">Select</th>';} ?>
 									<th scope="col">User Name</th> 
 									<th scope="col">User Phone</th>
 									
@@ -809,14 +699,14 @@ body {
 									<th scope="col">Org Phone</th>
 
 									<th scope="col">Org Notes</th>
-									<?php if ( mysqli_num_rows($commit) == 1 ) {echo '<th scope="col">Open Ticket</th>';} else {echo '<th scope="col">Select</th>';} ?>
+									<?php if ( us_rows($commit) == 1 ) {echo '<th scope="col">Open Ticket</th>';} else {echo '<th scope="col">Select</th>';} ?>
 									
 								</tr>
 							</thead>
 							<tbody>
 <?php
 								while($row = $commit->fetch_assoc())  {	
-									if ( mysqli_num_rows($commit) == 1 ) { # persist these values for ticket table and modals below if single result 
+									if ( us_rows($commit) == 1 ) { # persist these values for ticket table and modals below if single result 
 										$UserId = $row["UserId"];
 										$OrgId = $row["OrgId"];
 										$UserPhone = $row["UserPhone"];
@@ -837,24 +727,24 @@ body {
 									$row["OrgNotesPHP"] = str_replace("<p>","",$row["OrgNotesPHP"]);
 									$row["OrgNotesPHP"] = str_replace("</p>","",$row["OrgNotesPHP"]);
 									echo '<tr>';
-									if ( mysqli_num_rows($commit) == 1 ) 
+									if ( us_rows($commit) == 1 ) 
 									{
-										echo '<td> <a target="_blank" href="/scp/tickets.php?a=open&uid='.$row["UserId"].'"class="btn btn-success" role="button" > OPEN TICKET </a></td> ';
+										echo '<td> <a target="_blank" href="/scp/tickets.php?a=open&uid='.(int)$row["UserId"].'"class="btn btn-success" role="button" > OPEN TICKET </a></td> ';
 										update_contacts($UserId);
 									} else {
-										echo '<td> <a href="/scp/UserSearch.php?UserId='.$row["UserId"].'" class="btn btn-primary" role="button">Select User</a></td> ';
+										echo '<td> <a href="/scp/UserSearch.php?UserId='.(int)$row["UserId"].'" class="btn btn-primary" role="button">Select User</a></td> ';
 									}
-									echo '<td> <a target="_blank" href="/scp/users.php?id='.$row["UserId"].'">'.$row["UserName"].'</a></td> ';
+									echo '<td> <a target="_blank" href="/scp/users.php?id='.(int)$row["UserId"].'">'.us_h($row["UserName"]).'</a></td> ';
 									echo '<td>';
 									if (!empty($row["UserPhone"])) {
-										echo $row["UserPhone"];
+										echo us_h($row["UserPhone"]);
 										echo '
 											<div style="float:right">
-												<div style="float:left" id="UpdateNumber" data-bs-toggle="modal" data-UserId="'.$row["UserId"].'" data-bs-target="#UpdateNumberModal-'.$row["UserId"].'">
+												<div style="float:left" id="UpdateNumber" data-bs-toggle="modal" data-UserId="'.(int)$row["UserId"].'" data-bs-target="#UpdateNumberModal-'.(int)$row["UserId"].'">
 												<i class="bi bi-pencil-square pe-none"></i>
 												</div>
 												&nbsp&nbsp
-												<a href="tel:'.$row["UserPhone"].'">
+												<a href="'.us_h(us_phone_href($row["UserPhone"])).'">
 													<i class="bi bi-telephone-outbound-fill"></i>
 												</a>
 											</div>';
@@ -863,24 +753,24 @@ body {
 									{
 										echo '	
 											<div style="float:right">	
-											<div style="float:left" id="UpdateNumber" data-bs-toggle="modal" data-UserId="'.$row["UserId"].'" data-bs-target="#UpdateNumberModal-'.$row["UserId"].'">
+											<div style="float:left" id="UpdateNumber" data-bs-toggle="modal" data-UserId="'.(int)$row["UserId"].'" data-bs-target="#UpdateNumberModal-'.(int)$row["UserId"].'">
 													<i class="bi bi-pencil-square"></i>
 												</div>
 											</div>
 											';
 									};
 									echo '</td>';
-									echo '<td> <a href="mailto:'.$row["UserEmail"].'">'.$row["UserEmail"].'</a>  </td>';
+									echo '<td> '.us_mail_link($row["UserEmail"]).'  </td>';
 									echo '<td>';
 									auth_img($row["UserId"]);
 									echo '</td>';
 									echo '<td>
 											<div style="float:right">
-												<div style="float:left" id="UpdateUserNotes" data-bs-toggle="modal" data-UserId="'.$row["UserId"].'" data-bs-target="#UpdateUserNotesModal-'.$row["UserId"].'">
+												<div style="float:left" id="UpdateUserNotes" data-bs-toggle="modal" data-UserId="'.(int)$row["UserId"].'" data-bs-target="#UpdateUserNotesModal-'.(int)$row["UserId"].'">
 													<i class="bi bi-pencil-square"></i>
 												</div>
 											</div>';
-										echo $row["UserNotes"];
+										echo us_notes_out($row["UserNotes"]);
 									echo '</td>';
 									echo '<td>';
 									$authView = TbyteContactAuth::authorisedUrl($row["UserId"]);
@@ -888,17 +778,17 @@ body {
 										$authView = htmlspecialchars($authView, ENT_QUOTES);
 										echo '<a href="'.$authView.'" target="_blank" style="color:darkgrey; float:right; font-size:1.5em;"><i class="fa-solid fa-users"></i></a>';
 									}
-									echo '<a target="_blank" href="/scp/orgs.php?id='.$row["OrgId"].'#tickets">'.$row["OrgName"].'</a></td> ';
+									echo '<a target="_blank" href="/scp/orgs.php?id='.(int)$row["OrgId"].'#tickets">'.us_h($row["OrgName"]).'</a></td> ';
 									echo '<td>';
 									if ( $row["OrgPhone"] != "" ) {
-										echo $row["OrgPhone"];
+										echo us_h($row["OrgPhone"]);
 										echo '
 											<div style="float:right">
-												<div style="float:left" id="UpdateOrgPhone" data-bs-toggle="modal" data-UserId="'.$row["OrgId"].'" data-bs-target="#UpdateOrgPhoneModal-'.$row["UserId"].'">
+												<div style="float:left" id="UpdateOrgPhone" data-bs-toggle="modal" data-UserId="'.(int)$row["OrgId"].'" data-bs-target="#UpdateOrgPhoneModal-'.(int)$row["UserId"].'">
 													<i class="bi bi-pencil-square"></i>
 												</div>
 												&nbsp&nbsp
-												<a href="tel:'.$row["OrgPhone"].'">
+												<a href="'.us_h(us_phone_href($row["OrgPhone"])).'">
 													<i class="bi bi-telephone-outbound-fill"></i>
 												</a>
 											</div>
@@ -908,7 +798,7 @@ body {
 									{
 										echo '	
 												<div style="float:right">
-													<div style="float:left" id="UpdateOrgPhone" data-bs-toggle="modal" data-UserId="'.$row["OrgId"].'" data-bs-target="#UpdateOrgPhoneModal-'.$row["UserId"].'">
+													<div style="float:left" id="UpdateOrgPhone" data-bs-toggle="modal" data-UserId="'.(int)$row["OrgId"].'" data-bs-target="#UpdateOrgPhoneModal-'.(int)$row["UserId"].'">
 														<i class="bi bi-pencil-square"></i>
 													</div>
 												<div>
@@ -917,16 +807,16 @@ body {
 									echo '</td>
 										<td>
 											<div style="float:right">
-												<div style="float:left" id="UpdateOrgNotes" data-bs-toggle="modal" data-UserId="'.$row["OrgId"].'" data-bs-target="#UpdateOrgNotesModal-'.$row["UserId"].'">
+												<div style="float:left" id="UpdateOrgNotes" data-bs-toggle="modal" data-UserId="'.(int)$row["OrgId"].'" data-bs-target="#UpdateOrgNotesModal-'.(int)$row["UserId"].'">
 													<i class="bi bi-pencil-square"></i>
 												</div>
 											</div>';
-										echo $row["OrgNotes"];
+										echo us_notes_out($row["OrgNotes"]);
 									echo '</td>';
-									if ( mysqli_num_rows($commit) == 1 ) {
-										echo '<td> <a target="_blank" href="/scp/tickets.php?a=open&uid='.$row["UserId"].'"class="btn btn-success" role="button" > OPEN TICKET </a></td> ';	
+									if ( us_rows($commit) == 1 ) {
+										echo '<td> <a target="_blank" href="/scp/tickets.php?a=open&uid='.(int)$row["UserId"].'"class="btn btn-success" role="button" > OPEN TICKET </a></td> ';	
 									} else {
-										echo '<td> <a href="/scp/UserSearch.php?UserId='.$row["UserId"].'" class="btn btn-primary" role="button">Select User</a></td> ';
+										echo '<td> <a href="/scp/UserSearch.php?UserId='.(int)$row["UserId"].'" class="btn btn-primary" role="button">Select User</a></td> ';
 									}
 									echo '</tr>';
 
@@ -937,17 +827,17 @@ body {
 ############################################################ Modals #################################################################
 
 								echo '<!-- START UpdateNumber MODAL -->
-									<div class="modal fade" id="UpdateNumberModal-'.$row["UserId"].'">
+									<div class="modal fade" id="UpdateNumberModal-'.(int)$row["UserId"].'">
 										<div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
 											<div class="modal-content">
 												<div class="modal-header">
 													<h5 class="modal-title">Update Number</h5>
 													<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
 												</div>
-												<form id="UserNumberUpdate" action="UserSearch.php" method="GET">
+												<form id="UserNumberUpdate" action="UserSearch.php" method="POST">'.us_csrf_input().'
 													<div class="modal-body">
-														<input type="text" name="UserNumber" id="UserNumber" class="form-control" style="box-sizing: border-box !important;" placeholder="01234 567 890" value="'.$row["UserPhone"].'" />
-														<input type="hidden" class="form-control" id="UserId" name="UserId" value="'.$row["UserId"].'" />
+														<input type="text" name="UserNumber" id="UserNumber" class="form-control" style="box-sizing: border-box !important;" placeholder="01234 567 890" value="'.us_h($row["UserPhone"]).'" />
+														<input type="hidden" class="form-control" id="UserId" name="UserId" value="'.(int)$row["UserId"].'" />
 													</div>
 													<div class="modal-footer">
 														<button type="button" id="closeBtn" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
@@ -959,17 +849,17 @@ body {
 									</div>
 								<!-- END UpdateNumber MODAL -->
 								<!-- START UpdateUserNotes MODAL -->
-							<div class="modal fade" id="UpdateUserNotesModal-'.$row["UserId"].'">
+							<div class="modal fade" id="UpdateUserNotesModal-'.(int)$row["UserId"].'">
 								<div class="modal-dialog modal-dialog-centered">
 									<div class="modal-content">
 										<div class="modal-header">
 											<h5 class="modal-title">Update User Notes</h5>
 											<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
 										</div>
-										<form id="UserNotesUpdate" action="UserSearch.php" method="GET">
+										<form id="UserNotesUpdate" action="UserSearch.php" method="POST">'.us_csrf_input().'
 											<div class="modal-body">
-												<input type="hidden" class="form-control" id="UserId" name="UserId" value="'.$row["UserId"].'" />
-												<textarea rows="5" name="UserNotes" id="UserNotes" class="form-control" placeholder="User Notes" style="box-sizing: border-box !important;">'.$row["UserNotesPHP"].'</textarea>
+												<input type="hidden" class="form-control" id="UserId" name="UserId" value="'.(int)$row["UserId"].'" />
+												<textarea rows="5" name="UserNotes" id="UserNotes" class="form-control" placeholder="User Notes" style="box-sizing: border-box !important;">'.us_notes_edit($row["UserNotes"]).'</textarea>
 											</div>
 											<div class="modal-footer">
 												<button type="button" id="closeBtn" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
@@ -981,18 +871,18 @@ body {
 							</div>
 						<!-- END UpdateUserNotes MODAL -->
 						<!-- START UpdateOrgPhone MODAL -->
-							<div class="modal fade" id="UpdateOrgPhoneModal-'.$row["UserId"].'">
+							<div class="modal fade" id="UpdateOrgPhoneModal-'.(int)$row["UserId"].'">
 								<div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
 									<div class="modal-content">
 										<div class="modal-header">
 											<h5 class="modal-title">Update Org Phone Number</h5>
 											<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
 										</div>
-										<form id="OrgPhoneUpdate" action="UserSearch.php" method="GET">
+										<form id="OrgPhoneUpdate" action="UserSearch.php" method="POST">'.us_csrf_input().'
 											<div class="modal-body">
-												<input type="hidden" class="form-control" id="UserId" name="UserId" value="'.$row["UserId"].'" />
-												<input type="hidden" class="form-control" id="OrgId" name="OrgId" value="'.$row["OrgId"].'" />
-												<input type="text" name="OrgPhone" id="OrgPhone" class="form-control" style="box-sizing: border-box !important;" placeholder="01234 567 890" value="'.$row["OrgPhone"].'"/>
+												<input type="hidden" class="form-control" id="UserId" name="UserId" value="'.(int)$row["UserId"].'" />
+												<input type="hidden" class="form-control" id="OrgId" name="OrgId" value="'.(int)$row["OrgId"].'" />
+												<input type="text" name="OrgPhone" id="OrgPhone" class="form-control" style="box-sizing: border-box !important;" placeholder="01234 567 890" value="'.us_h($row["OrgPhone"]).'"/>
 											</div>
 											<div class="modal-footer">
 												<button type="button" id="closeBtn" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
@@ -1004,18 +894,18 @@ body {
 							</div>
 						<!-- END UpdateOrgPhone MODAL -->
 						<!-- START UpdateOrgNotes MODAL -->
-							<div class="modal fade" id="UpdateOrgNotesModal-'.$row["UserId"].'">
+							<div class="modal fade" id="UpdateOrgNotesModal-'.(int)$row["UserId"].'">
 								<div class="modal-dialog modal-dialog-centered">
 									<div class="modal-content">
 										<div class="modal-header">
 											<h5 class="modal-title">Update Org Notes</h5>
 											<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
 										</div>
-										<form id="OrgNotesUpdate" action="UserSearch.php" method="GET">
+										<form id="OrgNotesUpdate" action="UserSearch.php" method="POST">'.us_csrf_input().'
 											<div class="modal-body">
-												<input type="hidden" class="form-control" id="UserId" name="UserId" value="'.$row["UserId"].'" />
-												<input type="hidden" class="form-control" id="OrgId" name="OrgId" value="'.$row["OrgId"].'" />
-												<textarea rows="5" name="OrgNotes" id="OrgNotes" class="form-control" placeholder="Org Notes" style="box-sizing: border-box !important;">'.$row["OrgNotesPHP"].'</textarea>
+												<input type="hidden" class="form-control" id="UserId" name="UserId" value="'.(int)$row["UserId"].'" />
+												<input type="hidden" class="form-control" id="OrgId" name="OrgId" value="'.(int)$row["OrgId"].'" />
+												<textarea rows="5" name="OrgNotes" id="OrgNotes" class="form-control" placeholder="Org Notes" style="box-sizing: border-box !important;">'.us_notes_edit($row["OrgNotes"]).'</textarea>
 											</div>
 											<div class="modal-footer">
 												<button type="button" id="closeBtn" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
@@ -1104,7 +994,7 @@ if (isset($ticket)) {
 
 ############################################################ Ticket Listings #################################################################
 
-							if ( ( ( isset($_GET['UserId']) AND $_GET['UserId'] != "" ) OR ( (isset($_GET['keyword']) AND $_GET['keyword'] != "") ) OR (isset($_GET['tel']) AND $_GET['tel'] != "") ) AND mysqli_num_rows($commit) == 1 ) 
+							if ( ( ( isset($_GET['UserId']) AND $_GET['UserId'] != "" ) OR ( (isset($_GET['keyword']) AND $_GET['keyword'] != "") ) OR (isset($_GET['tel']) AND $_GET['tel'] != "") ) AND us_rows($commit) == 1 ) 
 							{
 								$u_o_commit = getopenusertickets($UserId);
 								$u_c_commit = getclosedusertickets($UserId);
@@ -1128,7 +1018,7 @@ if (isset($ticket)) {
 							</thead>
 							<tbody>
 <?php
-								if (mysqli_num_rows($u_o_commit) > 0 ) {
+								if (us_rows($u_o_commit) > 0 ) {
 									echo '<tr>';
 									echo '<td>-</td>';
 									echo '<td>-</td>';
@@ -1152,24 +1042,10 @@ if (isset($ticket)) {
 									echo '</tr>';
 								}
 								while($row = $u_o_commit->fetch_assoc())  {	
-									$rowcolor = ticketstatusid2rowbgcolor($row["TicketStatus"]);
-									echo '<tr style="background-color:'.$rowcolor.'">';
-									echo '<td> <a target="_blank" href="/scp/tickets.php?id='.$row['TicketId'].'#note">'.$row['TicketNumber'].' </a> </td>';
-									echo '<td>'.$row['TicketStatusName'].'</td>';
-									echo '<td> <a target="_blank" href="/scp/users.php?id='.$row["UserId"].'">'.$row["UserName"].'</a></td> ';
-									echo '<td> <a target="_blank" href="/scp/tickets.php?id='.$row['TicketId'].'#note">'.$row['TicketSubject'].' </a> </td>';
-									if ( $row['TicketOverdue'] == 1 ) {
-										echo '<td style="color:red;">'.$row['TicketDue'].'</td>';
-									}else{
-										echo '<td>'.$row['TicketDue'].'</td>';
-									}
-									echo '<td>'.$row['TicketLastUpdate'].'</td>';
-									echo '<td>'.$row['TicketCreated'].'</td>';
-									echo '<td>'.$row['Staff'].'</td>';
-									echo '</tr>';
+									echo us_ticket_row($row, ticketstatusid2rowbgcolor($row["TicketStatus"]));
 								}
 								
-								if (mysqli_num_rows($u_c_commit) > 0 ) {
+								if (us_rows($u_c_commit) > 0 ) {
 									echo '<tr>';
 									echo '<td>-</td>';
 									echo '<td>-</td>';
@@ -1193,24 +1069,10 @@ if (isset($ticket)) {
 									echo '</tr>';
 								}
 								while($row = $u_c_commit->fetch_assoc())  {	
-									$rowcolor = ticketstatusid2rowbgcolor($row["TicketStatus"]);
-									echo '<tr style="background-color:'.$rowcolor.'">';
-									echo '<td> <a target="_blank" href="/scp/tickets.php?id='.$row['TicketId'].'#note">'.$row['TicketNumber'].' </a> </td>';
-									echo '<td>'.$row['TicketStatusName'].'</td>';
-									echo '<td> <a target="_blank" href="/scp/users.php?id='.$row["UserId"].'">'.$row["UserName"].'</a></td> ';
-									echo '<td> <a target="_blank" href="/scp/tickets.php?id='.$row['TicketId'].'#note">'.$row['TicketSubject'].' </a> </td>';
-									if ( $row['TicketOverdue'] == 1 ) {
-										echo '<td style="color:red;">'.$row['TicketDue'].'</td>';
-									}else{
-										echo '<td>'.$row['TicketDue'].'</td>';
-									}
-									echo '<td>'.$row['TicketLastUpdate'].'</td>';
-									echo '<td>'.$row['TicketCreated'].'</td>';
-									echo '<td>'.$row['Staff'].'</td>';
-									echo '</tr>';
+									echo us_ticket_row($row, ticketstatusid2rowbgcolor($row["TicketStatus"]));
 								}
 								
-								if (mysqli_num_rows($o_o_commit) > 0 ) {	
+								if (us_rows($o_o_commit) > 0 ) {	
 									echo '<tr>';
 									echo '<td>-</td>';
 									echo '<td>-</td>';
@@ -1234,24 +1096,10 @@ if (isset($ticket)) {
 									echo '</tr>';
 								}
 								while($row = $o_o_commit->fetch_assoc())  {	
-									$rowcolor = ticketstatusid2rowbgcolor($row["TicketStatus"]);
-									echo '<tr style="background-color:'.$rowcolor.'">';
-									echo '<td> <a target="_blank" href="/scp/tickets.php?id='.$row['TicketId'].'#note">'.$row['TicketNumber'].' </a> </td>';
-									echo '<td>'.$row['TicketStatusName'].'</td>';
-									echo '<td> <a target="_blank" href="/scp/users.php?id='.$row["UserId"].'">'.$row["UserName"].'</a></td> ';
-									echo '<td> <a target="_blank" href="/scp/tickets.php?id='.$row['TicketId'].'#note">'.$row['TicketSubject'].' </a> </td>';
-									if ( $row['TicketOverdue'] == 1 ) {
-										echo '<td style="color:red;">'.$row['TicketDue'].'</td>';
-									}else{
-										echo '<td>'.$row['TicketDue'].'</td>';
-									}
-									echo '<td>'.$row['TicketLastUpdate'].'</td>';
-									echo '<td>'.$row['TicketCreated'].'</td>';
-									echo '<td>'.$row['Staff'].'</td>';
-									echo '</tr>';
+									echo us_ticket_row($row, ticketstatusid2rowbgcolor($row["TicketStatus"]));
 								}
 								
-								if (mysqli_num_rows($o_c_commit) > 0 ) {
+								if (us_rows($o_c_commit) > 0 ) {
 									echo '<tr>';
 									echo '<td>-</td>';
 									echo '<td>-</td>';
@@ -1273,21 +1121,7 @@ if (isset($ticket)) {
 									echo '</tr>';
 								}									
 								while($row = $o_c_commit->fetch_assoc())  {	
-									$rowcolor = ticketstatusid2rowbgcolor($row["TicketStatus"]);
-									echo '<tr style="background-color:'.$rowcolor.'">';
-									echo '<td> <a target="_blank" href="/scp/tickets.php?id='.$row['TicketId'].'#note">'.$row['TicketNumber'].' </a> </td>';
-									echo '<td>'.$row['TicketStatusName'].'</td>';
-									echo '<td> <a target="_blank" href="/scp/users.php?id='.$row["UserId"].'">'.$row["UserName"].'</a></td> ';
-									echo '<td> <a target="_blank" href="/scp/tickets.php?id='.$row['TicketId'].'#note">'.$row['TicketSubject'].' </a> </td>';
-									if ( $row['TicketOverdue'] == 1 ) {
-										echo '<td style="color:red;">'.$row['TicketDue'].'</td>';
-									}else{
-										echo '<td>'.$row['TicketDue'].'</td>';
-									}
-									echo '<td>'.$row['TicketLastUpdate'].'</td>';
-									echo '<td>'.$row['TicketCreated'].'</td>';
-									echo '<td>'.$row['Staff'].'</td>';
-									echo '</tr>';
+									echo us_ticket_row($row, ticketstatusid2rowbgcolor($row["TicketStatus"]));
 								}								
 								
 ?>

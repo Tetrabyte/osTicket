@@ -5,12 +5,13 @@ Created quickticket and assignes to user.
 **********************************************************************/
 
 require('staff.inc.php');
+require_once('includes/usersearch_lib.php');
 
 $thisstaff = StaffAuthenticationBackend::getUser();
 
 // redirect back around to search if no subject
 if(!isset($_POST['subject'])) {
-	header('Location: ../scp/UserSearch.php?' . $_POST['q']);
+	header('Location: ../scp/UserSearch.php?' . us_safe_query(isset($_POST['q']) ? $_POST['q'] : ''));   // SR-137: only a plain query string
 	exit;
 }
 
@@ -42,7 +43,7 @@ if ($pendingFromEntry !== null)
 
 if (!$ticket) {
     //print_r($errors);
-	header('Location: ../scp/UserSearch.php?' . $_POST['q']);
+	header('Location: ../scp/UserSearch.php?' . us_safe_query(isset($_POST['q']) ? $_POST['q'] : ''));   // SR-137: only a plain query string
     exit;
 }
 

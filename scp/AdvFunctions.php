@@ -7,156 +7,19 @@
 
 **********************************************************************/
 
+// SR-137 (2026-12-05): the five actions used to run from GET parameters pasted into SQL (and echoed the SQL back). They are now POST forms with the CSRF token
+// (checked by staff.inc.php) and prepared statements; see includes/advfunctions_lib.php. Any logged-in staff member may use the tool, as before.
 require('staff.inc.php');
+require_once('includes/usersearch_lib.php');
+require_once('includes/advfunctions_lib.php');
 require_once(STAFFINC_DIR.'header.inc.php');
-function TicketNum2ThreadID ($TikNum) {
-	
-	$query = "	SELECT
-					ost_ticket.number AS TicketNumber, 
-					ost_ticket.ticket_id AS TicketId, 
-					ost_thread.id AS ThreadID
-				FROM
-					ost_thread
-					INNER JOIN
-					ost_ticket
-					ON 
-						ost_thread.object_id = ost_ticket.ticket_id
-				WHERE
-					ost_ticket.number = '".$TikNum."'
-					";		
-#	 echo $query."</BR>";
-	$commit = db_query($query, $logError=true, $buffered=true);
-	return $commit;
+
+$adv = ['ok' => true, 'msg' => '', 'links' => []];
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+	$adv = adv_handle($_POST,
+		function ($sql, $types, $params) { return us_stmt_exec('db_prepare', $sql, $types, $params); },
+		function ($sql, $types, $params) { return us_stmt_fetch('db_prepare', $sql, $types, $params); });
 }
-
-function MovePost ($TikID, $PostID) {
-	$query = "	UPDATE ost_thread_entry SET thread_id = '$TikID' WHERE id = '$PostID';  ";
-	echo $query."</BR>";
-	$commit = db_query($query, $logError=true, $buffered=true);
-	return $commit;
-}
-
-function MergeUser ($OrigUser, $DestUser) {
-	$query = "	UPDATE ost_ticket 
-				SET user_id='".$DestUser."' 
-				WHERE user_id='".$OrigUser."'
-			";		
-	 echo $query."</BR>";
-	$commit = db_query($query, $logError=true, $buffered=true);
-	
-	$query2 = "	UPDATE ost_thread_collaborator 
-				SET user_id='".$DestUser."' 
-				WHERE user_id='".$OrigUser."'
-			";		
-	 echo $query2."</BR>";
-	$commit2 = db_query($query2, $logError=true, $buffered=true);
-	
-	$query3 = "	DELETE FROM ost_thread_collaborator  
-				WHERE user_id='".$OrigUser."'
-			";		
-	 echo $query3."</BR>";
-	$commit3 = db_query($query3, $logError=true, $buffered=true);
-
-	return $true;
-	
-}
-
-function SilentAssignJames ($TikID) {
-	$query = "UPDATE ost_ticket SET staff_id = '6' WHERE ticket_id = '$TikID';";
-	echo $query."</BR>";
-	$commit = db_query($query, $logError=true, $buffered=true);
-	return $commit;
-}
-
-function UnmergeTickets($TikID) {
-#	echo "id: ".$TikID;
-#	echo "<br/>";
-	$TicketLinks = "";
-	
-	$query1 = "	SELECT
-					ost_ticket.ticket_id
-				FROM
-					ost_ticket
-				WHERE
-					ost_ticket.ticket_pid = '".$TikID."'
-			";		
-#	echo "Unmerged: ".$query1."</BR>";
-	$commit1 = db_query($query1, $logError=true, $buffered=true);  #returns all child ticket id's merged into this one
-	
-	while ($row = mysqli_fetch_assoc($commit1)) {
-		foreach ($row as $key => $value) {
-#			echo "$value <br/>";
-			$query2 = "
-				UPDATE ost_ticket
-				SET ticket_pid = NULL, flags = 0, status_id = 1,
-				WHERE Ticket_id = '".$value."'
-				";
-#			echo "$query2 <br/>";		
-	#		$commit2 = db_query($query2, $logError=true, $buffered=true);
-			$TicketLinks .= '<a class="no-pjax" href="https://tickets.remoteit.co.uk/scp/tickets.php?id='.$value.'" target="_blank"> Ticket </a> <br/>';
-
-		}
-	}
-	return $TicketLinks;
-}
-
-function ChangeSubject($TikID, $Subject) {
-    $q1 = db_query("SELECT `ost_ticket__cdata`.`ticket_id` AS `ticket_id`, `ost_form_entry_values`.`entry_id` AS `entry_id` FROM `ost_ticket__cdata` JOIN `ost_form_entry` ON `ost_ticket__cdata`.`ticket_id` = `ost_form_entry`.`object_id` JOIN `ost_form_entry_values` ON `ost_form_entry`.`id` = `ost_form_entry_values`.`entry_id` WHERE `ost_form_entry`.`form_id` = 2 AND `ost_form_entry_values`.`value_id` IS NULL AND `ost_ticket__cdata`.`ticket_id` = '$TikID';");
-    $row = mysqli_fetch_assoc($q1);
-    $entryid = $row['entry_id'];
-    $q2 = db_query("UPDATE ost_ticket__cdata SET subject = '$Subject' WHERE ticket_id = '$TikID';");
-    $q3 = "UPDATE ost_form_entry_values SET value = '$Subject' WHERE entry_id = '$entryid' AND field_id = '20';";
-    echo $q3 . "</br>";
-    $commit = db_query($q3, $logError = true, $buffered = true);
-    return $commit;
-}
-
-
-
-
-if ( isset($_GET['TikNum']) AND isset($_GET['PostID']) ) {
-		$result = TicketNum2ThreadID($_GET['TikNum']);
-		$TikID = mysqli_fetch_array($result);
-	#	echo "<br/>";
-	#	print_r($TikID);
-	#	echo "<br/>";
-		$result = MovePost($TikID['ThreadID'], $_GET['PostID']);
-		if( $result > 0 ) { $PostMoved = 1; }
-	}
-	
-if ( isset($_GET['OrigUser']) AND isset($_GET['DestUser']) ) {
-	$result = MergeUser ($_GET['OrigUser'], $_GET['DestUser']);
-	if( $result == $true ) { $usermerged = 1; }
-	}	
-
-if ( isset($_GET['SilentJamesTikID'])) {
-	$result = SilentAssignJames ($_GET['SilentJamesTikID']);
-	if( $result == $true ) { $AssignedJames = 1; }
-	}
-
-if ( isset($_GET['ChangeSubject']) AND isset($_GET['ChangeTicket'])) {
-	$result = ChangeSubject ($_GET['ChangeTicket'], $_GET['ChangeSubject']);
-	if( $result == $true ) { $ChangeSubject = 1; }
-	}
-
-
-if ( isset($_GET['TicketNumber']) ) {
-#	echo $_GET['TicketNumber'];
-	$TikID = TicketNum2ThreadID($_GET['TicketNumber']);
-	$TikID = mysqli_fetch_array($TikID);
-#	echo "<br/>";
-#	print_r($TikID);
-#	echo "<br/>";
-#	echo $TikID['TicketId'];
-#	echo "<br/>";
-	$TicketLinks = UnmergeTickets($TikID['TicketId']);
-	$TicketsUnmerged = 1;
-	}
-
-
-
-
-
 ?>
 
 <!doctype html>
@@ -189,6 +52,14 @@ body {
   </head>
   <body>
   <br/><br/>
+<?php if ($adv['msg'] !== '') {
+	echo '<div class="alert ' . ($adv['ok'] ? 'alert-success' : 'alert-danger') . '" role="alert"><b>' . us_h($adv['msg']) . '</b>';
+	if ($adv['msg'] === 'Tickets Unmerged') {
+		echo '<br/>Please click the links below to access each unmerged ticket, then you can re-merge them where you need.<br/><br/>';
+		foreach ($adv['links'] as $lid) { echo '<a class="no-pjax" href="/scp/tickets.php?id=' . (int)$lid . '" target="_blank"> Ticket </a> <br/>'; }
+	}
+	echo '</div>';
+} ?>
 		<div class="row">
 			<div class="col-md-1" data-bs-toggle="modal" data-bs-target="#InfoModal" >
 					<svg width="2em" height="2em" viewBox="0 0 16 16" class="bi bi-question-circle-fill" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
@@ -203,7 +74,8 @@ body {
 		</div>
 		<div class="row">
 			<div class="col-md-12">
-				<form role="form" method="GET" class="form">
+				<form role="form" method="POST" class="form">
+					<?php csrf_token(); ?>
 					<div class="input-group" style="padding-bottom:5px">
 							<input type="text" class="form-control" id="PostID" name="PostID" placeholder="Current Entry ID" />
 							<input type="text" class="form-control" id="TikNum" name="TikNum" placeholder="Destination Ticket Number" autofocus />
@@ -212,11 +84,7 @@ body {
 				</form>
 			</div>
 		</div>
-		<?php 
-			if ( isset($PostMoved) ) {
-				Echo "POST MOVED";
-			}
-		?>
+		
 		
 		<hr>
 		<div class="row">
@@ -226,7 +94,8 @@ body {
 		</div>
 		<div class="row">
 			<div class="col-md-12">
-				<form role="form" method="GET" class="form">
+				<form role="form" method="POST" class="form">
+					<?php csrf_token(); ?>
 					<div class="input-group" style="padding-bottom:5px">
 							<input type="text" class="form-control" id="OrigUser" name="OrigUser" placeholder="Original User ID"/>
 							<input type="text" class="form-control" id="DestUser" name="DestUser" placeholder="Destination User ID" />
@@ -235,11 +104,7 @@ body {
 				</form>
 			</div>
 		</div>
-		<?php 
-			if ( isset($UserMerged) ) {
-				Echo "Users Tickets Moved";
-			}
-		?>
+		
 		
 		<hr>
 		
@@ -250,7 +115,8 @@ body {
 		</div>
 		<div class="row">
 			<div class="col-md-12">
-				<form role="form" method="GET" class="form">
+				<form role="form" method="POST" class="form">
+					<?php csrf_token(); ?>
 					<div class="input-group" style="padding-bottom:5px">
 							<input type="text" class="form-control" id="SilentJamesTikID" name="SilentJamesTikID" placeholder="TicketID"/>
 							<button type="submit" class="form-control btn btn-primary">Assign</button>
@@ -258,11 +124,7 @@ body {
 				</form>
 			</div>
 		</div>
-		<?php 
-			if ( isset($UserMerged) ) {
-				Echo "Ticket Assigned to James";
-			}
-		?>
+		
 		
 		<hr>
 		<div class="row">
@@ -272,7 +134,8 @@ body {
 		</div>
 		<div class="row">
 			<div class="col-md-12">
-				<form role="form" method="GET" class="form">
+				<form role="form" method="POST" class="form">
+					<?php csrf_token(); ?>
 					<div class="input-group" style="padding-bottom:5px">
 							<input type="text" class="form-control" id="ChangeTicket" name="ChangeTicket" placeholder="TicketID"/>
 							<input type="text" class="form-control" id="ChangeSubject" name="ChangeSubject" placeholder="New Subject"/>
@@ -281,11 +144,7 @@ body {
 				</form>
 			</div>
 		</div>
-		<?php 
-			if ( isset($ChangeTicket) ) {
-				Echo "Subject Changed";
-			}
-		?>
+		
 		
 		<hr>	
 		
@@ -296,7 +155,8 @@ body {
 		</div>
 		<div class="row">
 			<div class="col-md-12">
-				<form role="form" method="GET" class="form">
+				<form role="form" method="POST" class="form">
+					<?php csrf_token(); ?>
 					<div class="input-group" style="padding-bottom:5px">
 							<input type="text" class="form-control" id="TicketNumber" name="TicketNumber" placeholder="Parent Ticket Number" />
 							<button type="submit" class="form-control btn btn-primary">Unmerge</button>
@@ -304,12 +164,7 @@ body {
 				</form>
 			</div>
 		</div>
-		<?php 
-			if ( isset($TicketsUnmerged) ) {
-				Echo "<b>Tickets Unmerged</b> <br/>Please click the links below to access each unmerged ticket, then you can re-merge them where you need. <br/><br/>";
-				Echo $TicketLinks;
-			}
-		?>
+		
 
 		<hr>
 		<div class="row">

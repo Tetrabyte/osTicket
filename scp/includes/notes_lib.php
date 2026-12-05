@@ -7,8 +7,8 @@
  * lives here as small functions that do not need osTicket, so they can be tested on their own.
  *
  * Storage format is UNCHANGED (text is stored htmlspecialchars-encoded, ENT_QUOTES), so old and new rows look the same and nothing needs migrating.
- * Display: the stored text is decoded once (what the old code showed) and then passed through a strict allow-list: b, strong, i, em, u, p, ul, ol, li, br
- * (no attributes) and <a href="http(s)://..."> only. Anything else is shown as plain text, never executed.
+ * Display: the stored text is decoded once (what the old code showed) and then passed through a strict allow-list (NOTES_ALLOWED_TAGS, no attributes)
+ * and <a href="http(s)://..."> only. Anything else is shown as plain text, never executed. notes_sanitise_html() is shared with the user/org notes (usersearch_lib.php).
  */
 
 const NOTES_COLOURS = [
@@ -56,10 +56,15 @@ function notes_clean_text($raw) {
     return htmlspecialchars($t, ENT_QUOTES, 'UTF-8');
 }
 
-/** Stored text -> HTML that is safe to print in a page (allow-list, see the file header). */
-function notes_render_text($stored) {
-    $html = html_entity_decode((string)$stored, ENT_QUOTES, 'UTF-8');
-    $parts = preg_split('/(<[^>]*>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
+/** Tags that may appear in a note (no attributes allowed on any of them); <a> only as <a href="http(s)://...">. Everything else is shown as plain text. */
+const NOTES_ALLOWED_TAGS = 'b|strong|i|em|u|s|small|sub|sup|code|pre|blockquote|p|div|span|ul|ol|li|h3|h4|h5|br|a';
+
+/**
+ * Raw HTML typed by staff -> HTML that is safe to print or store (allow-list, see the file header). $flags is the htmlspecialchars flag for plain text
+ * (ENT_QUOTES for the sticky notes, ENT_NOQUOTES for the user/org notes which are stored as HTML); $nl2br turns newlines into <br>.
+ */
+function notes_sanitise_html($html, $flags = ENT_QUOTES, $nl2br = true) {
+    $parts = preg_split('/(<[^>]*>)/', (string)$html, -1, PREG_SPLIT_DELIM_CAPTURE);
     $out = '';
     $stack = [];
     foreach ($parts as $p) {
@@ -67,10 +72,11 @@ function notes_render_text($stored) {
             continue;
         }
         if ($p[0] !== '<') {
-            $out .= nl2br(htmlspecialchars($p, ENT_QUOTES, 'UTF-8'), false);
+            $t = htmlspecialchars($p, $flags | ENT_SUBSTITUTE, 'UTF-8');
+            $out .= $nl2br ? nl2br($t, false) : $t;
             continue;
         }
-        if (preg_match('~^<(/?)(b|strong|i|em|u|p|ul|ol|li|br|a)\s*(/?)>$~i', $p, $m)) {
+        if (preg_match('~^<(/?)(' . NOTES_ALLOWED_TAGS . ')\s*(/?)>$~i', $p, $m)) {
             $name = strtolower($m[2]);
             $closing = $m[1] === '/';
             if ($name === 'br') {
@@ -91,12 +97,17 @@ function notes_render_text($stored) {
             $out .= '<a href="' . htmlspecialchars($m[2], ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener noreferrer">';
             continue;
         }
-        $out .= htmlspecialchars($p, ENT_QUOTES, 'UTF-8');      // any other tag (script, img, a with onclick, javascript: links ...) is displayed as text
+        $out .= htmlspecialchars($p, $flags | ENT_SUBSTITUTE, 'UTF-8');   // any other tag (script, img, a with onclick, javascript: links ...) is displayed as text
     }
     while ($stack) {
         $out .= '</' . array_pop($stack) . '>';
     }
     return $out;
+}
+
+/** Stored sticky-note text -> HTML that is safe to print in a page (decoded once, as the old code showed it, then allow-listed). */
+function notes_render_text($stored) {
+    return notes_sanitise_html(html_entity_decode((string)$stored, ENT_QUOTES, 'UTF-8'));
 }
 
 /** Stored text -> what goes INSIDE the edit <textarea> (the raw text the author typed, escaped for the page). */

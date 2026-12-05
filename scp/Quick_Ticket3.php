@@ -1,6 +1,6 @@
 <?php
 
-if ( mysqli_num_rows($commit) == 1 ) {
+if ( us_rows($commit) == 1 ) {
 	echo '<tr><td colspan=4> 
 	
 	<form role="form" method="post" action="quickticketdirect.php">
@@ -14,9 +14,9 @@ if ( mysqli_num_rows($commit) == 1 ) {
 		csrf_token();
 	
 		echo '
-		<input type="hidden" id="name" name="name" value="'.$row["UserName"].'">
-		<input type="hidden" id="email" name="email" value="'.$row["UserEmail"].'">
-		<input type="hidden" id="q" name="q" value="' . $_SERVER['QUERY_STRING'] .'">	
+		<input type="hidden" id="name" name="name" value="'.us_h($row["UserName"]).'">
+		<input type="hidden" id="email" name="email" value="'.us_h($row["UserEmail"]).'">
+		<input type="hidden" id="q" name="q" value="' . us_h($_SERVER['QUERY_STRING']) .'">	
 	</form> 
 
 	</td><td colspan=6></td></tr>';
