@@ -93,6 +93,7 @@ class McpCustomerApi {
 
     static function iso($v) {
         if (!$v) return null;
+        if (is_object($v)) return gmdate('Y-m-d\TH:i:s\Z');                     // an unevaluated SQL NOW() that osTicket has just written (e.g. lastupdate after a reply)
         $t = strtotime(((string) $v) . ' UTC');
         return $t ? gmdate('Y-m-d\TH:i:s\Z', $t) : null;
     }
