@@ -303,12 +303,16 @@ class McpCustomerApi {
         $msg = $t->postMessage($vars, 'API');                                  // staff alerts, last-updated and the reopen all happen here, as for a portal reply
         if (!$msg)
             throw new McpCustomerError(500, 'post_failed', 'The message could not be posted.');
-        $t = Ticket::lookup($t->getId());
         global $cfg;
-        if ($t->isClosed() && !self::locked($t))                              // belt and braces: whatever the status was, a reply leaves the ticket Open
+        // The ORM keeps the ticket object it already holds, so read the status that is really stored now (a reply reopens the ticket; the held object still says what it was before).
+        $sid = (int) db_result(db_query('SELECT status_id FROM ' . TICKET_TABLE . ' WHERE ticket_id = ' . (int) $t->getId()));
+        $st = $sid ? TicketStatus::lookup($sid) : null;
+        if ($st && $st->getState() === 'closed' && !self::locked($t)) {                  // belt and braces: whatever the status was, a reply leaves the ticket Open
             $t->setStatus($cfg->getDefaultTicketStatusId());
-        $t = Ticket::lookup($t->getId());
-        return array('ok' => true, 'entry_id' => (int) $msg->getId(), 'status' => $t->getStatus() ? $t->getStatus()->getName() : '', 'last_updated' => self::iso($t->getEffectiveDate()));
+            $sid = (int) db_result(db_query('SELECT status_id FROM ' . TICKET_TABLE . ' WHERE ticket_id = ' . (int) $t->getId()));
+            $st = $sid ? TicketStatus::lookup($sid) : null;
+        }
+        return array('ok' => true, 'entry_id' => (int) $msg->getId(), 'status' => $st ? $st->getName() : '', 'state' => $st ? $st->getState() : '', 'last_updated' => gmdate('Y-m-d\TH:i:s\Z'));
     }
 
     static function create($req) {
