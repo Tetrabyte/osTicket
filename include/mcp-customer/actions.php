@@ -237,7 +237,7 @@ class McpCustomerApi {
         $out = self::summary($t);
         $entries = array();
         $truncated = false;
-        $last_msg = $last_resp = null;
+        $last_msg = $last_resp = $last_when = $last_from = null;
         $count = 0;
         foreach ($t->getClientThread()->order_by('id') as $e) {                 // types M (customer) and R (staff reply) only: never N (notes), never events
             if (!in_array($e->getType(), array('M', 'R'), true)) continue;
@@ -252,11 +252,15 @@ class McpCustomerApi {
             }
             $when = self::iso($e->getCreateDate());
             if ($isStaff) $last_resp = $when; else $last_msg = $when;
+            $last_when = $when; $last_from = $isStaff ? 'staff' : 'customer';
             $entries[] = array('entry_id' => (int) $e->getId(), 'from' => $isStaff ? 'staff' : 'customer', 'name' => (string) $e->getName(), 'time' => $when,
                 'text' => $text, 'text_truncated' => $cut, 'attachments' => $atts);
         }
         $out['last_customer_message'] = $last_msg;
         $out['last_staff_reply'] = $last_resp;
+        $out['last_entry_from'] = $last_from;                                                       // who had the last word in the thread (the status alone does not say)
+        if ($last_when && (!$out['last_updated'] || strcmp($last_when, $out['last_updated']) > 0))
+            $out['last_updated'] = $last_when;                                                       // a staff reply may not move the ticket's own update time
         $out['entries'] = $entries;
         $out['entries_truncated'] = $truncated;
         return $out;
