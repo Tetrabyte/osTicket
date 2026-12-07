@@ -7,8 +7,8 @@
  * lives here as small functions that do not need osTicket, so they can be tested on their own.
  *
  * Storage format is UNCHANGED (text is stored htmlspecialchars-encoded, ENT_QUOTES), so old and new rows look the same and nothing needs migrating.
- * Display: the stored text is decoded once (what the old code showed) and then passed through a strict allow-list (NOTES_ALLOWED_TAGS, no attributes)
- * and <a href="http(s)://..."> only. Anything else is shown as plain text, never executed. notes_sanitise_html() is shared with the user/org notes (usersearch_lib.php).
+ * Display: the stored text is decoded once (what the old code showed) and then passed through a strict allow-list (NOTES_ALLOWED_TAGS, attributes dropped)
+ * plus <a> with an http(s) or mailto href. Anything else is removed (editor layout tags) or shown as plain text, never executed. notes_sanitise_html() is shared with the user/org notes (usersearch_lib.php).
  */
 
 const NOTES_COLOURS = [
@@ -56,15 +56,23 @@ function notes_clean_text($raw) {
     return htmlspecialchars($t, ENT_QUOTES, 'UTF-8');
 }
 
-/** Tags that may appear in a note (no attributes allowed on any of them); <a> only as <a href="http(s)://...">. Everything else is shown as plain text. */
+/** Tags that may appear in a note. Their attributes are always DROPPED; <a> is kept only with an http(s) or mailto href. */
 const NOTES_ALLOWED_TAGS = 'b|strong|i|em|u|s|small|sub|sup|code|pre|blockquote|p|div|span|ul|ol|li|h3|h4|h5|br|a';
+
+/** Layout tags the editors add: removed, their text is kept. "asda" is the sticky-note editor's own line wrapper (forced_root_block in UserSearch.php). */
+const NOTES_DROPPED_TAGS = 'asda|font|h1|h2|h6|table|thead|tbody|tr|td|th';
 
 /**
  * Raw HTML typed by staff -> HTML that is safe to print or store (allow-list, see the file header). $flags is the htmlspecialchars flag for plain text
  * (ENT_QUOTES for the sticky notes, ENT_NOQUOTES for the user/org notes which are stored as HTML); $nl2br turns newlines into <br>.
+ * Entities already in the text (&nbsp; &amp; &pound; ...) are left as they are, so they show as the character; any other tag is shown as plain text.
  */
 function notes_sanitise_html($html, $flags = ENT_QUOTES, $nl2br = true) {
-    $parts = preg_split('/(<[^>]*>)/', (string)$html, -1, PREG_SPLIT_DELIM_CAPTURE);
+    $html = preg_replace('~(</asda\s*>)[ \t]*(?=<asda\b)~i', "$1\n", (string)$html);   // two editor lines are two lines
+    if ($nl2br) {
+        $html = preg_replace('~(<br\s*/?>)\r?\n~i', '$1', $html);                       // <br> + newline is one break, not two
+    }
+    $parts = preg_split('/(<[^>]*>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
     $out = '';
     $stack = [];
     foreach ($parts as $p) {
@@ -72,11 +80,15 @@ function notes_sanitise_html($html, $flags = ENT_QUOTES, $nl2br = true) {
             continue;
         }
         if ($p[0] !== '<') {
-            $t = htmlspecialchars($p, $flags | ENT_SUBSTITUTE, 'UTF-8');
+            $t = htmlspecialchars($p, $flags | ENT_SUBSTITUTE, 'UTF-8', false);
             $out .= $nl2br ? nl2br($t, false) : $t;
             continue;
         }
-        if (preg_match('~^<(/?)(' . NOTES_ALLOWED_TAGS . ')\s*(/?)>$~i', $p, $m)) {
+        if (preg_match('~^</?(?:' . NOTES_DROPPED_TAGS . ')(?=[\s/>])[^>]*>$~i', $p)) {
+            continue;
+        }
+        if (preg_match('~^<(/?)(' . NOTES_ALLOWED_TAGS . ')(?=[\s/>])[^>]*>$~i', $p, $m)
+                && !($m[1] === '' && strtolower($m[2]) === 'a' && preg_match('~\shref\s*=~i', $p))) {
             $name = strtolower($m[2]);
             $closing = $m[1] === '/';
             if ($name === 'br') {
@@ -92,12 +104,12 @@ function notes_sanitise_html($html, $flags = ENT_QUOTES, $nl2br = true) {
             }                                                   // a stray closing tag, or a bare <a> without an href, carries no text: dropped
             continue;
         }
-        if (preg_match('~^<a\s+href\s*=\s*(["\'])(https?://[^"\'<>\s]{1,500})\1\s*(?:target\s*=\s*(["\'])_blank\3\s*)?>$~i', $p, $m)) {
+        if (preg_match('~^<a\s(?:[^>]*\s)?href\s*=\s*(["\'])((?:https?://|mailto:)[^"\'<>\s]{1,500})\1[^>]*>$~i', $p, $m)) {
             $stack[] = 'a';
-            $out .= '<a href="' . htmlspecialchars($m[2], ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener noreferrer">';
+            $out .= '<a href="' . htmlspecialchars($m[2], ENT_QUOTES, 'UTF-8', false) . '" target="_blank" rel="noopener noreferrer">';
             continue;
         }
-        $out .= htmlspecialchars($p, $flags | ENT_SUBSTITUTE, 'UTF-8');   // any other tag (script, img, a with onclick, javascript: links ...) is displayed as text
+        $out .= htmlspecialchars($p, $flags | ENT_SUBSTITUTE, 'UTF-8');   // any other tag (script, img, javascript: links ...) is displayed as text
     }
     while ($stack) {
         $out .= '</' . array_pop($stack) . '>';
