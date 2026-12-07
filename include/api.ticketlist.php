@@ -262,15 +262,19 @@ class TicketListApiController extends ApiController {
         // So at most two run at once (named database locks, which go when the
         // connection does): a third waits a few seconds for one to finish, then is told
         // it is busy.
+        // Both slots are watched while waiting: either may be the one that frees up.
         $slot = 0;
-        foreach (array(1, 2) as $n) {
-            if ($this->takeSearchSlot($n, 0)) {
-                $slot = $n;
-                break;
+        $give_up = microtime(true) + 8;
+        do {
+            foreach (array(1, 2) as $n) {
+                if ($this->takeSearchSlot($n, 0)) {
+                    $slot = $n;
+                    break;
+                }
             }
-        }
-        if (!$slot && $this->takeSearchSlot(1, 8))
-            $slot = 1;
+            if (!$slot)
+                usleep(250000);
+        } while (!$slot && microtime(true) < $give_up);
         if (!$slot)
             return $this->exerr(503, 'Ticket search is busy with other searches - try again in a moment');
 
