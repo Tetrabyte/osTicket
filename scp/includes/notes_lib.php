@@ -27,12 +27,12 @@ function notes_colour_class($colour) {
     return notes_priority($colour) === null ? 'alert-secondary' : $colour;
 }
 
-/** Strict YYYY-MM-DD, a real calendar date, years 2000-2100. */
+/** Strict YYYY-MM-DD, a real calendar date, year 2000 or later. No upper limit: the "add note" forms default to 1000 years ahead (never expires). */
 function notes_valid_date($s) {
     if (!is_string($s) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $s, $m)) {
         return false;
     }
-    return (int)$m[1] >= 2000 && (int)$m[1] <= 2100 && checkdate((int)$m[2], (int)$m[3], (int)$m[1]);
+    return (int)$m[1] >= 2000 && checkdate((int)$m[2], (int)$m[3], (int)$m[1]);
 }
 
 /** Positive integer id from a form value (digits only), or null. */
