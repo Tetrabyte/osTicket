@@ -70,7 +70,8 @@ const NOTES_DROPPED_TAGS = 'asda|font|h1|h2|h6|table|thead|tbody|tr|td|th';
 function notes_sanitise_html($html, $flags = ENT_QUOTES, $nl2br = true) {
     $html = preg_replace('~(</asda\s*>)[ \t]*(?=<asda\b)~i', "$1\n", (string)$html);   // two editor lines are two lines
     if ($nl2br) {
-        $html = preg_replace('~(<br\s*/?>)\r?\n~i', '$1', $html);                       // <br> + newline is one break, not two
+        // a newline after <br> or a block tag already breaks the line: adding another <br> leaves a blank line
+        $html = preg_replace('~(<br\s*/?>|</?(?:p|div|ul|ol|li|h3|h4|h5|blockquote)(?=[\s/>])[^>]*>)\r?\n~i', '$1', $html);
     }
     $parts = preg_split('/(<[^>]*>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
     $out = '';
