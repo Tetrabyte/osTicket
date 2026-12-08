@@ -1,0 +1,72 @@
+<?php
+// Unit tests for include/portal-staff/lib.php (no osTicket, no database).  Run:  php -n include/portal-staff/tests/test_lib.php
+// The real notes/usersearch libraries are loaded too, so the request shapes are checked against the code that will receive them.
+if (!function_exists('mb_check_encoding')) { function mb_check_encoding($s, $e = 'UTF-8') { return preg_match('//u', $s) === 1; } }
+if (!function_exists('mb_strlen')) { function mb_strlen($s, $e = null) { return preg_match_all('/./us', $s); } }
+if (!function_exists('mb_substr')) { function mb_substr($s, $a, $l = null, $e = null) { preg_match_all('/./us', $s, $m); return implode('', array_slice($m[0], $a, $l)); } }
+require __DIR__ . '/../lib.php';
+require __DIR__ . '/../../../scp/includes/notes_lib.php';
+require __DIR__ . '/../../../scp/includes/usersearch_lib.php';
+$ok = 0; $bad = 0;
+function t($n, $c) { global $ok, $bad; echo ($c ? "ok   " : "FAIL ") . $n . "\n"; $c ? $ok++ : $bad++; }
+$secret = str_repeat('k', 40); $body = '{"action":"note_add","actor_email":"a@b.co"}'; $now = 1800000000; $ts = (string) $now;
+$sig = psd_sign($secret, $ts, $body);
+t('valid signature accepted', psd_verify($secret, $ts, $sig, $body, $now));
+t('body changed -> rejected', !psd_verify($secret, $ts, $sig, $body . ' ', $now));
+t('acting person changed in body -> rejected', !psd_verify($secret, $ts, $sig, str_replace('a@b.co', 'x@y.co', $body), $now));
+t('wrong secret -> rejected', !psd_verify(str_repeat('z', 40), $ts, $sig, $body, $now));
+t('61 seconds old -> rejected', !psd_verify($secret, $ts, $sig, $body, $now + 61));
+t('60 seconds old -> accepted', psd_verify($secret, $ts, $sig, $body, $now + 60));
+t('from the future -> rejected', !psd_verify($secret, $ts, $sig, $body, $now - 61));
+t('short secret -> rejected', !psd_verify('short', $ts, psd_sign('short', $ts, $body), $body, $now));
+foreach (['', 'abc', str_repeat('G', 64), strtoupper($sig), substr($sig, 0, 63), $sig . '0'] as $bs) t('malformed signature ' . json_encode(substr($bs, 0, 12)), !psd_verify($secret, $ts, $bs, $body, $now));
+foreach (['', 'abc', '12', '-1700000000', '1.7e9', '17000000000000'] as $bt) t('malformed timestamp ' . json_encode($bt), !psd_verify($secret, $bt, $sig, $body, $now));
+t('ip allowed', psd_ip_allowed('87.106.101.249', ['87.106.101.249']));
+t('ip not on list', !psd_ip_allowed('1.2.3.4', ['87.106.101.249']));
+t('empty ip refused', !psd_ip_allowed('', ['']));
+t('email ok', psd_valid_email('ashley@tbyte.com')); t('email bad', !psd_valid_email('nope')); t('email array', !psd_valid_email(['a@b.co'])); t('email long', !psd_valid_email(str_repeat('a', 250) . '@b.co'));
+t('id int', psd_id(5) === 5); t('id digit string', psd_id('6655') === 6655); foreach (['0', '-1', '1.5', 'abc', '1234567890', '', null, [], 1.0, true] as $badid) t('id rejected ' . json_encode($badid), psd_id($badid) === null);
+t('note type u', psd_note_type('u') === 'u'); t('note type c', psd_note_type('c') === 'c'); t('note type x', psd_note_type('x') === null); t('note type U', psd_note_type('U') === null); t('note type array', psd_note_type(['u']) === null);
+
+// contact edit requests are accepted by the real us_handle_update (recording stand-in for the database)
+$calls = []; $exec = function ($sql, $types, $params) use (&$calls) { $calls[] = [$sql, $types, $params]; return true; };
+list($p, $e) = psd_contact_post('user', 6655, 'phone', '01424 311 066'); $calls = []; $r = us_handle_update($p, $exec);
+t('user phone shape accepted, stored without spaces', $e === null && $r['ok'] && count($calls) === 2 && $calls[0][2][0] === '01424311066' && $calls[0][2][1] === 6655);
+t('user phone writes BOTH cdata and form-entry values', strpos($calls[0][0], 'ost_user__cdata') !== false && strpos($calls[1][0], 'ost_form_entry_values') !== false && substr($calls[1][0], -1) === '3');
+list($p, $e) = psd_contact_post('user', '6655', 'notes', "Line one\nLine two <script>x</script>"); $calls = []; $r = us_handle_update($p, $exec);
+t('user notes accepted, stored as allow-listed HTML', $r['ok'] && strpos($calls[0][2][0], '<p>Line one<br />Line two') === 0 && strpos($calls[0][2][0], '<script>') === false && substr($calls[1][0], -1) === '4');
+list($p, $e) = psd_contact_post('org', 42, 'phone', '+44 20 3758 7000'); $calls = []; $r = us_handle_update($p, $exec);
+t('org phone: +44 -> 0, org tables, field 29', $r['ok'] && $calls[0][2][0] === '02037587000' && strpos($calls[0][0], 'ost_organization__cdata') !== false && substr($calls[1][0], -2) === '29' && $calls[0][2][1] === 42);
+list($p, $e) = psd_contact_post('org', 42, 'notes', 'Main office'); $calls = []; $r = us_handle_update($p, $exec);
+t('org notes accepted, field 31', $r['ok'] && substr($calls[1][0], -2) === '31');
+list($p, $e) = psd_contact_post('user', 1, 'phone', "1'; DROP TABLE x;--"); $calls = []; $r = us_handle_update($p, $exec);
+t('phone with SQL characters is refused by the existing validator', !$r['ok'] && $r['code'] === 400 && !$calls);
+list($p, $e) = psd_contact_post('user', 1, 'notes', str_repeat('x', 4001)); $r = us_handle_update($p, $exec); t('notes over 4000 refused', !$r['ok']);
+list($p, $e) = psd_contact_post('user', 1, 'notes', "   "); $r = us_handle_update($p, $exec); t('empty notes refused', !$r['ok']);
+foreach ([['ticket', 1, 'phone', 'x'], ['user', 1, 'email', 'a@b.co'], ['user', 0, 'phone', '1'], ['org', 'abc', 'notes', 'x'], ['user', 1, 'phone', ['a']]] as $c) { list($p, $e) = psd_contact_post(...$c); t('contact edit refused: ' . json_encode($c), $p === null && $e !== null); }
+
+// note requests are accepted by the real notes_handle
+$ins = []; $exec2 = function ($sql, $types, $params) use (&$ins) { $ins[] = [$sql, $types, $params]; return true; };
+list($p, $e) = psd_note_post('add', ['type' => 'u', 'id' => 6655, 'text' => 'Ring <b>before</b> 9am & ask for Sam', 'colour' => 'alert-warning', 'expiry' => '2030-01-31']); $r = notes_handle($p, 7, $exec2);
+t('user note add accepted and bound to the staff member', $e === null && $r['ok'] && strpos($ins[0][0], 'INSERT INTO notes') === 0 && $ins[0][2][2] === 'u' && $ins[0][2][3] === 6655 && $ins[0][2][6] === 7 && $ins[0][2][5] === 1);
+t('note text is stored htmlspecialchars-encoded', strpos($ins[0][2][0], '&lt;b&gt;') !== false && strpos($ins[0][2][0], '&amp;') !== false);
+$ins = []; list($p, $e) = psd_note_post('add', ['type' => 'c', 'id' => 42, 'text' => 'Company note', 'colour' => 'alert-danger', 'expiry' => '3026-12-08']); $r = notes_handle($p, 7, $exec2);
+t('company note add accepted (type c, priority 0, far-future expiry)', $r['ok'] && $ins[0][2][2] === 'c' && $ins[0][2][3] === 42 && $ins[0][2][5] === 0);
+$ins = []; list($p, $e) = psd_note_post('edit', ['id_note' => 99, 'text' => 'Changed', 'colour' => 'alert-info', 'expiry' => '2031-02-03']); $r = notes_handle($p, 7, $exec2);
+t('note edit accepted', $r['ok'] && strpos($ins[0][0], 'UPDATE notes SET text') === 0 && end($ins[0][2]) === 99 && $ins[0][2][3] === 4);
+$ins = []; list($p, $e) = psd_note_post('expire', ['id_note' => 99]); $r = notes_handle($p, 7, $exec2);
+t('note expire = expiry a year ago', $r['ok'] && strpos($ins[0][0], 'UPDATE notes SET expiry') === 0 && $ins[0][2][0] === date('Y-m-d', strtotime('-1 year')) && $ins[0][2][1] === 99);
+foreach ([['add', ['type' => 'x', 'id' => 1]], ['add', ['type' => 'u']], ['edit', []], ['expire', ['id_note' => 'a']], ['zap', ['id_note' => 1]]] as $c) { list($p, $e) = psd_note_post($c[0], $c[1]); t('note request refused: ' . json_encode($c), $p === null && $e !== null); }
+$ins = []; list($p, $e) = psd_note_post('add', ['type' => 'u', 'id' => 1, 'text' => 'x', 'colour' => 'alert-evil', 'expiry' => '2030-01-01']); $r = notes_handle($p, 7, $exec2); t('unknown colour refused by notes_handle', !$r['ok'] && !$ins);
+list($p, $e) = psd_note_post('add', ['type' => 'u', 'id' => 1, 'text' => 'x', 'colour' => 'alert-info', 'expiry' => '2030-02-31']); $r = notes_handle($p, 7, $exec2); t('impossible date refused by notes_handle', !$r['ok'] && !$ins);
+list($p, $e) = psd_note_post('add', ['type' => 'u', 'id' => 1, 'text' => str_repeat('y', 2001), 'colour' => 'alert-info', 'expiry' => '2030-01-01']); $r = notes_handle($p, 7, $exec2); t('note over 2000 refused by notes_handle', !$r['ok'] && !$ins);
+list($p, $e) = psd_note_post('add', ['type' => 'u', 'id' => 1, 'text' => 'x', 'colour' => 'alert-info', 'expiry' => '2030-01-01']); $r = notes_handle($p, 0, $exec2); t('no staff id refused by notes_handle', !$r['ok'] && $r['code'] === 403);
+
+// shaping
+$n = psd_note_row(['id_note' => '12', 'id' => '5', 'type' => 'u', 'colour' => 'alert-info', 'text' => 'a&amp;b', 'expiry' => '2030-01-01', 'priority' => '4', 'staffid' => '3', 'created' => '2026-12-01 10:00:00']);
+t('note row shape', $n === ['id_note' => 12, 'type' => 'u', 'id' => 5, 'colour' => 'alert-info', 'text' => 'a&amp;b', 'expiry' => '2030-01-01', 'priority' => 4, 'staffid' => 3, 'changed' => '2026-12-01 10:00:00']);
+$tr = psd_ticket_row(['TicketId' => '9', 'TicketNumber' => 'T1', 'TicketStatus' => '1', 'TicketStatusName' => 'Open', 'TicketSubject' => 'S', 'TicketOverdue' => '1', 'UserId' => '2', 'UserName' => 'U', 'Staff' => '-']);
+t('ticket row shape', $tr['id'] === 9 && $tr['overdue'] === true && $tr['status_id'] === 1 && $tr['staff'] === '-');
+t('open/closed status sets as UserSearch uses', psd_open_status_ids() === [1, 6, 7, 8, 9] && psd_closed_status_ids() === [3]);
+t('read and write action lists do not overlap', !array_intersect(PSD_ACTIONS_READ, PSD_ACTIONS_WRITE));
+echo "\n$ok passed, $bad failed\n"; exit($bad ? 1 : 0);

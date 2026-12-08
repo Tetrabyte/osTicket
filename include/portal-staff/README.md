@@ -1,0 +1,21 @@
+# Tbyte Portal staff door - osTicket side (Tetrabyte, 2026-12)
+
+`api/portal-staff.php` (+ `include/portal-staff/`) is the only door the Tbyte Portal uses to WRITE osTicket contact data and sticky notes, and to read the live contact card
+(user, organisation, notes, the four ticket lists of `scp/UserSearch.php`). NEW files only; nothing upstream is changed. Inert until `include/ost-portal-staff.php` exists
+(copy `include/ost-portal-staff.sample.php`; the real file is git-ignored because it holds the shared secret). Purpose: the portal becomes the place staff work from and
+`scp/UserSearch.php` plus the `notes` table can be retired, WITHOUT giving the portal a database account that can write to osTicket.
+
+## What it does
+POST JSON, signed (HMAC-SHA256 of `<timestamp>\n<sha256(body)>`, headers `X-Portal-Timestamp`, `X-Portal-Signature`, 60 s), from an allow-listed address only.
+* Read: `selftest`, `card` (`user_id` -> user, organisation, their notes, user open/closed and company open/closed tickets), `note_list` (all sticky notes, or `refs` = up to 50 `{type,id}`).
+* Write (each names `actor_email`; refused unless it belongs to an ACTIVE osTicket staff member): `contact_update` (`target` user|org, `id`, `field` phone|notes, `value`),
+  `note_add` (`type` u|c, `id`, `text`, `colour`, `expiry`), `note_edit` (`id_note`, `text`, `colour`, `expiry`, optional `base_changed` for a conflict check), `note_expire`.
+* Nothing else: no ticket changes, no replies, no deletes.
+
+## Rules enforced here (not in the caller)
+Writes call the SAME code as `scp/UserSearch.php`: `us_handle_update()` (updates BOTH the cdata table and the real `ost_form_entry_values`; phone = digits/space/+()- max 30, +44 -> 0;
+notes = allow-listed HTML, max 4000) and `notes_handle()` (max 2000 characters, eight colours, YYYY-MM-DD expiry, "delete" = expire a year ago). Prepared statements throughout.
+
+## Deploy / tests
+Plesk -> Git -> Pull + Deploy (auto on push). Then create `include/ost-portal-staff.php` (secret >= 32 chars, `allowed_ips` = the portal server) and call `selftest` once.
+`php -n include/portal-staff/tests/test_lib.php` (signature, ids, request shapes checked against the real notes/usersearch libraries). The osTicket-dependent code is exercised on a staging osTicket.
