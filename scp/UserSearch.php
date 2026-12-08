@@ -6,6 +6,10 @@
 	Ashley Unwin
 
 **********************************************************************/
+// RETIRED 2026-12-08 (Ashley): User Search now lives in the Tbyte Portal (its home page, Telephone Search inside the Omnisearch box). A GET of this page is sent to the matching
+// portal address before anything else runs - see include/usersearch-redirect/lib.php. ?legacy=1 opens the page below as it was; a POST from a page that was already open still runs it.
+require_once(__DIR__ . '/../include/usersearch-redirect/lib.php');
+usersearch_redirect_to_portal();
 require('staff.inc.php');
 // Contact authorisation flags + authorised-contacts link: one shared implementation,
 // also used by the ticket page (include/plugins/tbyte-contact-flags).
