@@ -5,7 +5,7 @@
 
         UserSearch.php?UserId=35           ->  https://portal.remoteit.co.uk/home/index.php?userid=35
         UserSearch.php?tel=02037587000     ->  https://portal.remoteit.co.uk/home/index.php?tel=02037587000
-        UserSearch.php?keyword=<text>      ->  https://portal.remoteit.co.uk/home/index.php?search=<text>      (Omnisearch, already searched)
+        UserSearch.php?keyword=<text>      ->  https://portal.remoteit.co.uk/home/index.php?keyword=<text>     (every ticket user it matches)
         UserSearch.php  (anything else)    ->  https://portal.remoteit.co.uk/home/index.php
 
     The old page's own order is kept: UserId first, then keyword, then tel. Only GET and HEAD are redirected: a form posted from a page that was already open still reaches the old
@@ -36,7 +36,7 @@ function usersearch_portal_target(array $get, $method) {
     }
     $keyword = $text('keyword', 200);
     if ($keyword !== '') {
-        return TBYTE_PORTAL_HOME_URL . '?search=' . rawurlencode($keyword);
+        return TBYTE_PORTAL_HOME_URL . '?keyword=' . rawurlencode($keyword);
     }
     $tel = $text('tel', 40);
     if ($tel !== '') {
