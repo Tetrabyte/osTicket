@@ -9,7 +9,7 @@ const PSD_TARGETS = ['user', 'org'];
 const PSD_FIELDS = ['phone', 'notes'];
 const PSD_NOTE_TYPES = ['u', 'c'];     // u = user note, c = company (organisation) note, as in the osTicket `notes` table
 const PSD_ACTIONS_READ = ['selftest', 'card', 'note_list'];
-const PSD_ACTIONS_WRITE = ['contact_update', 'note_add', 'note_edit', 'note_expire'];
+const PSD_ACTIONS_WRITE = ['contact_update', 'note_add', 'note_edit', 'note_expire', 'user_create'];
 
 /** Hex HMAC-SHA256 over "<timestamp>\n<sha256 of the exact request body>". The body carries the acting person, so signing it signs the identity too. */
 function psd_sign($secret, $timestamp, $body) {
@@ -144,3 +144,36 @@ function psd_ticket_row(array $row) {
 /** The osTicket status ids that mean "open" (Open, Hold, Awaiting Customer, Awaiting 3rd Party, COVID-19 Hold) and "closed", exactly as scp/UserSearch.php uses them. */
 function psd_open_status_ids() { return [1, 6, 7, 8, 9]; }
 function psd_closed_status_ids() { return [3]; }
+
+/**
+ * The values User::fromVars() takes for a new ticket user, from the portal's "New" dialog (the fields of osTicket's own Add User form: email, full name, phone - no extension -
+ * and internal notes), or [null, error message]. Phone and notes go through the SAME cleaners as an edit of an existing user (us_phone_clean / us_notes_in).
+ */
+function psd_user_create_post($email, $name, $phone, $notes) {
+    if (!is_string($email) || !psd_valid_email(trim($email))) {
+        return [null, 'A valid email address is required.'];
+    }
+    if (!is_string($name)) {
+        return [null, 'A full name is required.'];
+    }
+    $n = trim(preg_replace('/\s+/u', ' ', $name));
+    if ($n === '' || mb_strlen($n, 'UTF-8') > 128 || preg_match('/[<>]/', $n) || !mb_check_encoding($n, 'UTF-8')) {
+        return [null, 'A full name is required (up to 128 characters, no < or >).'];
+    }
+    $vars = ['email' => trim($email), 'name' => $n];
+    if ($phone !== null && trim((string) $phone) !== '') {
+        $p = us_phone_clean($phone);
+        if ($p === null) {
+            return [null, 'Invalid phone number: use digits, spaces and + ( ) - only (max 30 characters).'];
+        }
+        $vars['phone'] = $p;
+    }
+    if ($notes !== null && trim((string) $notes) !== '') {
+        $h = us_notes_in($notes);
+        if ($h === null) {
+            return [null, 'The notes are too long (max ' . US_MAX_NOTES . ' characters) or not valid text.'];
+        }
+        $vars['notes'] = $h;
+    }
+    return [$vars, null];
+}

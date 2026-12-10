@@ -69,4 +69,19 @@ $tr = psd_ticket_row(['TicketId' => '9', 'TicketNumber' => 'T1', 'TicketStatus' 
 t('ticket row shape', $tr['id'] === 9 && $tr['overdue'] === true && $tr['status_id'] === 1 && $tr['staff'] === '-');
 t('open/closed status sets as UserSearch uses', psd_open_status_ids() === [1, 6, 7, 8, 9] && psd_closed_status_ids() === [3]);
 t('read and write action lists do not overlap', !array_intersect(PSD_ACTIONS_READ, PSD_ACTIONS_WRITE));
+
+// user_create request shaping
+list($v, $e) = psd_user_create_post(' New.Person@Example.co.uk ', "  Sanju   Nukala ", '+44 7341 379409', 'Prefers <b>email</b>');
+t('user create: trimmed email, tidied name, phone cleaned (+44 -> 0), notes as stored HTML', $e === null && $v['email'] === 'New.Person@Example.co.uk' && $v['name'] === 'Sanju Nukala' && $v['phone'] === '07341379409' && strpos($v['notes'], '<b>email</b>') !== false && strpos($v['notes'], '<p>') === 0);
+list($v, $e) = psd_user_create_post('a@b.co', 'A B', '', '');
+t('user create: phone and notes are optional (and left out)', $e === null && $v === ['email' => 'a@b.co', 'name' => 'A B']);
+foreach ([['nope', 'A'], ['', 'A'], [['a@b.co'], 'A'], ['a@b.co', ''], ['a@b.co', '   '], ['a@b.co', 'A<script>'], ['a@b.co', str_repeat('x', 129)], ['a@b.co', ['A']]] as $i => $c) {
+    list($v, $e) = psd_user_create_post($c[0], $c[1], '', '');
+    t('user create refused #' . $i, $v === null && is_string($e));
+}
+list($v, $e) = psd_user_create_post('a@b.co', 'A', 'abc', '');
+t('user create: a bad phone is refused', $v === null && strpos($e, 'phone') !== false);
+list($v, $e) = psd_user_create_post('a@b.co', 'A', '', str_repeat('n', US_MAX_NOTES + 1));
+t('user create: over-long notes are refused', $v === null && strpos($e, 'notes') !== false);
+t('user_create is a write action (names an active staff member)', in_array('user_create', PSD_ACTIONS_WRITE, true) && !in_array('user_create', PSD_ACTIONS_READ, true));
 echo "\n$ok passed, $bad failed\n"; exit($bad ? 1 : 0);

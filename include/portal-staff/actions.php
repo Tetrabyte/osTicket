@@ -278,6 +278,32 @@ class PortalStaffApi {
         return array('ok' => true, 'target' => $target, 'id' => $id, 'field' => $field, 'old' => $before[$field], 'new' => $after[$field], 'log' => "$target #$id $field");
     }
 
+    /**
+     * A new ticket user, made the way osTicket's own Add User dialog makes one (User::fromVars: the user, the default email, the contact form entry with phone and notes, and the
+     * organisation chosen by the email's domain). A second user with the same email address is refused; the existing user's id is returned so the portal can point to them.
+     */
+    static function do_user_create($req, $staff) {
+        list($vars, $err) = psd_user_create_post($req['email'] ?? null, $req['name'] ?? null, $req['phone'] ?? null, $req['notes'] ?? null);
+        if ($err !== null)
+            throw new PortalStaffError(400, $err);
+        $dup = self::fetch('SELECT u.id, u.name FROM ' . TABLE_PREFIX . 'user_email e INNER JOIN ' . TABLE_PREFIX . 'user u ON u.id = e.user_id WHERE e.address = ? LIMIT 1', 's', array($vars['email']));
+        if ($dup)
+            throw new PortalStaffError(409, 'A ticket user with that email address already exists: ' . $dup[0]['name'] . '.', 'duplicate:' . (int) $dup[0]['id']);
+        $user = User::fromVars($vars, true, false);
+        if (!$user || !$user->getId())
+            throw new PortalStaffError(500, 'The ticket system did not create the user.', 'not_created');
+        $id = (int) $user->getId();
+        $row = self::fetch('SELECT u.id, u.name, u.org_id, e.address, uc.phone, uc.notes, o.name AS org_name FROM ' . TABLE_PREFIX . 'user u'
+            . ' LEFT JOIN ' . TABLE_PREFIX . 'user_email e ON e.id = u.default_email_id'
+            . ' LEFT JOIN ' . TABLE_PREFIX . 'user__cdata uc ON uc.user_id = u.id'
+            . ' LEFT JOIN ' . TABLE_PREFIX . 'organization o ON o.id = u.org_id WHERE u.id = ?', 'i', array($id));
+        $r = $row ? $row[0] : array();
+        return array('ok' => true, 'user' => array(
+            'id' => $id, 'name' => (string) ($r['name'] ?? $vars['name']), 'email' => (string) ($r['address'] ?? $vars['email']), 'org_id' => (int) ($r['org_id'] ?? 0),
+            'org_name' => (string) ($r['org_name'] ?? ''), 'phone' => (string) ($r['phone'] ?? ($vars['phone'] ?? '')), 'notes' => (string) ($r['notes'] ?? ($vars['notes'] ?? ''))),
+            'log' => "user #$id created");
+    }
+
     static function do_note_add($req, $staff) {
         list($post, $err) = psd_note_post('add', $req);
         if ($err !== null)
