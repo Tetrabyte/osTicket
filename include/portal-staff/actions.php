@@ -10,6 +10,12 @@
 require_once INCLUDE_DIR . 'portal-staff/lib.php';
 require_once dirname(rtrim(INCLUDE_DIR, '/')) . '/scp/includes/notes_lib.php';
 require_once dirname(rtrim(INCLUDE_DIR, '/')) . '/scp/includes/usersearch_lib.php';
+require_once INCLUDE_DIR . 'class.ticket.php';
+require_once INCLUDE_DIR . 'class.staff.php';
+require_once INCLUDE_DIR . 'class.user.php';
+require_once INCLUDE_DIR . 'class.organization.php';
+require_once INCLUDE_DIR . 'class.topic.php';
+require_once INCLUDE_DIR . 'class.list.php';
 
 class PortalStaffError extends Exception {
     public $status;
@@ -183,6 +189,11 @@ class PortalStaffApi {
         foreach ($need as $fn)
             if (!function_exists($fn))
                 $missing[] = $fn;
+        foreach (array('Ticket', 'Topic', 'Staff', 'User', 'Organization', 'TicketStatusList', 'TicketForm') as $cl)      // the new-ticket actions (ticket_form / ticket_create)
+            if (!class_exists($cl))
+                $missing[] = $cl;
+        if (class_exists('Ticket') && !method_exists('Ticket', 'open'))
+            $missing[] = 'Ticket::open';
         $counts = array();
         foreach (array('notes' => 'notes', 'users' => TABLE_PREFIX . 'user', 'organisations' => TABLE_PREFIX . 'organization') as $k => $t) {
             $r = db_query('SELECT COUNT(*) FROM ' . $t);
@@ -353,5 +364,150 @@ class PortalStaffApi {
         if (empty($res['ok']))
             throw new PortalStaffError((int) ($res['code'] ?? 400), (string) ($res['msg'] ?? 'Not saved.'), 'rejected');
         return array('ok' => true, 'note' => self::noteById($idNote), 'log' => "note #$idNote expire");
+    }
+
+    // ------------------------------------------------------------------ a new ticket from the portal's modal (2026-12)
+    /** The osTicket staff object of the portal user named by actor_email, when that email belongs to an ACTIVE staff member; null otherwise (reads may be asked without one). */
+    static function staffObject(array $req) {
+        $email = $req['actor_email'] ?? null;
+        if (!psd_valid_email($email))
+            return null;
+        $rows = self::fetch('SELECT staff_id FROM ' . TABLE_PREFIX . 'staff WHERE email = ? AND isactive = 1 LIMIT 1', 's', array($email));
+        return $rows ? Staff::lookup((int) $rows[0]['staff_id']) : null;
+    }
+
+    /** The subject length the ticket form allows (the field's own setting, never above the door's cap). */
+    static function ticketSubjectMax() {
+        $max = PSD_TICKET_SUBJECT_MAX;
+        try {
+            $f = TicketForm::objects()->one()->getForm()->getField('subject');
+            $c = $f ? $f->getConfiguration() : array();
+            if (!empty($c['length']) && (int) $c['length'] > 0)
+                $max = min($max, (int) $c['length']);
+        } catch (Throwable $e) {
+            // keep the cap
+        }
+        return $max;
+    }
+
+    /** The statuses the staff "open ticket" form offers: the open ones, plus Closed only for staff who may close tickets. */
+    static function ticketStatuses($staff) {
+        $states = array('open');
+        if ($staff && $staff->hasPerm(Ticket::PERM_CLOSE, false))
+            $states[] = 'closed';
+        $out = array();
+        foreach (TicketStatusList::getStatuses(array('states' => $states)) as $s) {
+            if (!$s->isEnabled())
+                continue;
+            $out[] = array('id' => (int) $s->getId(), 'name' => (string) __($s->getName()), 'state' => (string) $s->getState());
+        }
+        return $out;
+    }
+
+    /** What the portal's new-ticket modal needs for one ticket user: who, the organisation and the collaborators it adds by itself, help topics, statuses, limits, and what the actor may do. */
+    static function do_ticket_form($req) {
+        global $cfg;
+        $uid = psd_id($req['user_id'] ?? null);
+        if ($uid === null)
+            throw new PortalStaffError(400, 'Invalid user.');
+        $user = User::lookup($uid);
+        if (!$user)
+            throw new PortalStaffError(404, 'No such user.', 'not_found');
+        $staff = self::staffObject($req);
+        $org = $user->getOrganization();
+        $orgOut = null;
+        if ($org) {
+            $mode = $org->autoAddMembersAsCollabs() ? 'members' : ($org->autoAddPrimaryContactsAsCollabs() ? 'primary' : 'none');
+            $collabs = array();
+            $more = false;
+            if ($mode !== 'none') {
+                foreach ($org->allMembers() as $m) {
+                    if ((int) $m->getId() === $uid || ($mode === 'primary' && !$m->isPrimaryContact()))
+                        continue;
+                    if (count($collabs) >= 25) {
+                        $more = true;
+                        break;
+                    }
+                    $collabs[] = psd_collab_row($m->getId(), (string) $m->getName(), (string) $m->getEmail(), $m->isPrimaryContact());
+                }
+            }
+            $orgOut = array('id' => (int) $org->getId(), 'name' => (string) $org->getName(), 'auto_collaborators' => $mode, 'collaborators' => $collabs, 'more' => $more);
+        }
+        $topics = Topic::getHelpTopics(false, false, true);
+        $topicOut = array();
+        foreach ($topics as $id => $name)
+            $topicOut[] = array('id' => (int) $id, 'name' => (string) $name);
+        return array(
+            'ok' => true,
+            'user' => array('id' => $uid, 'name' => (string) $user->getName(), 'email' => (string) $user->getEmail()),
+            'org' => $orgOut,
+            'topics' => $topicOut,
+            'default_topic_id' => psd_default_topic($topics, (int) $cfg->getDefaultTopicId()),
+            'statuses' => self::ticketStatuses($staff),
+            'default_status_id' => (int) $cfg->getDefaultTicketStatusId(),
+            'subject_max' => self::ticketSubjectMax(),
+            'message_max' => PSD_TICKET_MESSAGE_MAX,
+            'ccs_max' => PSD_TICKET_CCS_MAX,
+            'actor' => $staff ? array('id' => (int) $staff->getId(), 'name' => (string) $staff->getName(), 'can_create' => (bool) $staff->hasPerm(Ticket::PERM_CREATE, false),
+                'can_assign' => (bool) $staff->hasPerm(Ticket::PERM_ASSIGN, false)) : null,
+        );
+    }
+
+    /**
+     * A new ticket for a ticket user, made by osTicket's OWN staff path (Ticket::open, as scp/tickets.php?a=open does): source Phone, assigned to the acting staff member, the organisation's
+     * automatic collaborators added by osTicket, the chosen extra collaborators, notice "Alert All" (osTicket's own default), the "my signature" setting, no response, no internal note.
+     * Department, SLA, due date and priority are left to the help topic and the system defaults. The acting person must be an ACTIVE staff member allowed to create tickets.
+     */
+    static function do_ticket_create($req, $staff) {
+        global $thisstaff;
+        list($p, $err) = psd_ticket_create_post($req, self::ticketSubjectMax());
+        if ($err !== null)
+            throw new PortalStaffError(400, $err);
+        $st = Staff::lookup($staff['staff_id']);
+        if (!$st || !$st->isActive())
+            throw new PortalStaffError(403, 'Your portal email address has no active osTicket staff account.', 'no_staff');
+        if (!$st->hasPerm(Ticket::PERM_CREATE, false))
+            throw new PortalStaffError(403, 'Your ticket-system role does not allow creating tickets.', 'no_permission');
+        $user = User::lookup($p['user_id']);
+        if (!$user)
+            throw new PortalStaffError(404, 'No such user.', 'not_found');
+        $topic = Topic::lookup($p['topic_id']);
+        if (!$topic || !$topic->isActive())
+            throw new PortalStaffError(400, 'That help topic is not available.', 'bad_topic');
+        $okStatus = false;
+        foreach (self::ticketStatuses($st) as $s)
+            if ($s['id'] === $p['status_id'])
+                $okStatus = true;
+        if (!$okStatus)
+            throw new PortalStaffError(400, 'That ticket status is not available to you.', 'bad_status');
+        foreach ($p['ccs'] as $cid)
+            if (!User::lookup($cid))
+                throw new PortalStaffError(400, 'One of the users to copy in no longer exists.', 'bad_cc');
+        $thisstaff = $st;                                   // Ticket::open() and everything it calls act as this staff member
+        $vars = array(
+            'uid' => $p['user_id'], 'topicId' => $p['topic_id'], 'deptId' => '', 'source' => 'Phone', 'statusId' => $p['status_id'],
+            'subject' => $p['subject'], 'message' => $p['message_html'], 'ccs' => $p['ccs'],
+            'assignId' => 's' . (int) $st->getId(), 'reply-to' => $p['notice'], 'signature' => 'mine',
+            'response' => '', 'note' => '', 'slaId' => '', 'duedate' => '', 'cannedResponseId' => 0, 'ip_address' => (string) ($_SERVER['REMOTE_ADDR'] ?? ''),
+        );
+        $errors = array();
+        $t = Ticket::open($vars, $errors);
+        if (!$t) {
+            $msg = !empty($errors['err']) ? (string) $errors['err'] : '';
+            $fields = array();
+            foreach ($errors as $k => $v)
+                if ($k !== 'err' && is_string($v) && $v !== '')
+                    $fields[] = $v;
+            if ($fields)
+                $msg = trim($msg . ' ' . implode(' ', $fields));
+            throw new PortalStaffError(422, $msg !== '' ? $msg : 'The ticket system did not create the ticket.', 'not_created');
+        }
+        $status = $t->getStatus();
+        $owner = $t->getStaff();
+        return array('ok' => true, 'ticket' => array(
+            'id' => (int) $t->getId(), 'number' => (string) $t->getNumber(), 'subject' => (string) $t->getSubject(),
+            'status' => $status ? (string) $status->getName() : '', 'assigned_to' => $owner ? (string) $owner->getName() : '',
+            'collaborators' => count($t->getCollaborators()),
+        ), 'log' => 'ticket #' . (int) $t->getId() . ' ' . $t->getNumber() . ' for user #' . $p['user_id'] . ', cc ' . count($p['ccs']));
     }
 }

@@ -8,8 +8,12 @@ const PSD_MAX_REQUEST = 262144;        // bytes of request body (notes are small
 const PSD_TARGETS = ['user', 'org'];
 const PSD_FIELDS = ['phone', 'notes'];
 const PSD_NOTE_TYPES = ['u', 'c'];     // u = user note, c = company (organisation) note, as in the osTicket `notes` table
-const PSD_ACTIONS_READ = ['selftest', 'card', 'note_list'];
-const PSD_ACTIONS_WRITE = ['contact_update', 'note_add', 'note_edit', 'note_expire', 'user_create'];
+const PSD_ACTIONS_READ = ['selftest', 'card', 'note_list', 'ticket_form'];
+const PSD_ACTIONS_WRITE = ['contact_update', 'note_add', 'note_edit', 'note_expire', 'user_create', 'ticket_create'];
+const PSD_TICKET_SUBJECT_MAX = 255;     // the ticket form's own subject field may set a lower limit (the door reads it from osTicket)
+const PSD_TICKET_MESSAGE_MAX = 20000;   // characters of plain text in the first message
+const PSD_TICKET_CCS_MAX = 20;          // extra collaborators chosen by the staff member (the organisation's automatic ones are added by osTicket itself)
+const PSD_TICKET_NOTICES = ['all', 'user', 'none'];   // osTicket's own "Ticket Notice" values: Alert All / Alert to User / Do Not Send Alert
 
 /** Hex HMAC-SHA256 over "<timestamp>\n<sha256 of the exact request body>". The body carries the acting person, so signing it signs the identity too. */
 function psd_sign($secret, $timestamp, $body) {
@@ -176,4 +180,106 @@ function psd_user_create_post($email, $name, $phone, $notes) {
         $vars['notes'] = $h;
     }
     return [$vars, null];
+}
+
+
+/**
+ * Plain text -> the small HTML body osTicket's rich-text message field holds: paragraphs split on a blank line, single line breaks kept, and every character shown as typed.
+ * The text is escaped TWICE on purpose: osTicket's Format::safe_html() first decodes &lt; &gt; &amp; once (so escaped markup could not hide from its cleaner) and then purifies,
+ * which would turn a typed "<john@example.com>" into a tag and drop it. After that single decode the stored body holds the ordinary one-level escapes and the text displays literally.
+ */
+function psd_text_to_html($text) {
+    $text = trim(str_replace(["\r\n", "\r"], "\n", (string) $text));
+    if ($text === '') {
+        return '';
+    }
+    $out = [];
+    foreach (preg_split("/\n{2,}/", $text) as $para) {
+        $esc = htmlspecialchars(htmlspecialchars($para, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $out[] = '<p>' . str_replace("\n", '<br />', $esc) . '</p>';
+    }
+    return implode('', $out);
+}
+
+/** Valid UTF-8 text without control characters (new lines and tabs kept only when $multiline), or null. Length is in characters. */
+function psd_clean_text($v, $max, $multiline) {
+    if (!is_string($v) || !preg_match('//u', $v)) {
+        return null;
+    }
+    $v = str_replace(["\r\n", "\r"], "\n", $v);
+    $v = $multiline ? preg_replace('/[^\P{C}\n\t]/u', '', $v) : preg_replace('/\s+/u', ' ', preg_replace('/[^\P{C}\s]/u', '', $v));
+    $v = trim($v);
+    return (preg_match_all('/./us', $v) <= $max) ? $v : null;
+}
+
+/**
+ * What a new ticket from the portal's modal needs, checked: [clean array, null] or [null, message]. The clean array holds user_id, topic_id, status_id, subject, message (plain text),
+ * message_html, ccs (unique ids, never the owner, at most PSD_TICKET_CCS_MAX) and notice (all|user|none, default all = osTicket's "Alert All"). Source, assignment and everything else are
+ * fixed by the door, not by the caller.
+ */
+function psd_ticket_create_post(array $r, $subjectMax = PSD_TICKET_SUBJECT_MAX) {
+    $subjectMax = max(10, min(PSD_TICKET_SUBJECT_MAX, (int) $subjectMax));
+    $user = psd_id($r['user_id'] ?? null);
+    $topic = psd_id($r['topic_id'] ?? null);
+    $status = psd_id($r['status_id'] ?? null);
+    if ($user === null) {
+        return [null, 'The ticket needs a ticket user.'];
+    }
+    if ($topic === null) {
+        return [null, 'Choose a help topic.'];
+    }
+    if ($status === null) {
+        return [null, 'Choose a ticket status.'];
+    }
+    $subject = psd_clean_text($r['subject'] ?? null, $subjectMax, false);
+    if ($subject === null || $subject === '') {
+        return [null, 'A subject is required (up to ' . $subjectMax . ' characters).'];
+    }
+    $message = psd_clean_text($r['message'] ?? null, PSD_TICKET_MESSAGE_MAX, true);
+    if ($message === null || $message === '') {
+        return [null, 'The details are required (up to ' . PSD_TICKET_MESSAGE_MAX . ' characters).'];
+    }
+    $ccs = [];
+    $raw = $r['ccs'] ?? [];
+    if (!is_array($raw)) {
+        return [null, 'The CC list is not valid.'];
+    }
+    foreach ($raw as $c) {
+        $id = psd_id($c);
+        if ($id === null) {
+            return [null, 'The CC list is not valid.'];
+        }
+        if ($id !== $user && !in_array($id, $ccs, true)) {
+            $ccs[] = $id;
+        }
+    }
+    if (count($ccs) > PSD_TICKET_CCS_MAX) {
+        return [null, 'At most ' . PSD_TICKET_CCS_MAX . ' extra users can be copied in.'];
+    }
+    $notice = $r['notice'] ?? 'all';
+    if (!is_string($notice) || !in_array($notice, PSD_TICKET_NOTICES, true)) {
+        return [null, 'The ticket notice is not valid.'];
+    }
+    return [['user_id' => $user, 'topic_id' => $topic, 'status_id' => $status, 'subject' => $subject, 'message' => $message, 'message_html' => psd_text_to_html($message), 'ccs' => $ccs, 'notice' => $notice], null];
+}
+
+/** The help topic the form starts on: the one named "Request Support" if it is offered, else osTicket's own default if offered, else the first. $topics = [id => name]. */
+function psd_default_topic(array $topics, $configDefaultId) {
+    foreach ($topics as $id => $name) {
+        if (strcasecmp(trim(preg_replace('/\s+/', ' ', (string) $name)), 'Request Support') === 0) {
+            return (int) $id;
+        }
+    }
+    if (isset($topics[(int) $configDefaultId])) {
+        return (int) $configDefaultId;
+    }
+    foreach ($topics as $id => $name) {
+        return (int) $id;
+    }
+    return 0;
+}
+
+/** One collaborator the organisation adds by itself, as the portal receives it. */
+function psd_collab_row($id, $name, $email, $primary) {
+    return ['id' => (int) $id, 'name' => (string) $name, 'email' => (string) $email, 'primary' => (bool) $primary];
 }

@@ -84,4 +84,50 @@ t('user create: a bad phone is refused', $v === null && strpos($e, 'phone') !== 
 list($v, $e) = psd_user_create_post('a@b.co', 'A', '', str_repeat('n', US_MAX_NOTES + 1));
 t('user create: over-long notes are refused', $v === null && strpos($e, 'notes') !== false);
 t('user_create is a write action (names an active staff member)', in_array('user_create', PSD_ACTIONS_WRITE, true) && !in_array('user_create', PSD_ACTIONS_READ, true));
+
+// ---- new ticket from the portal's modal (ticket_form / ticket_create)
+t('ticket_form is a read action, ticket_create a write action (names an active staff member)', in_array('ticket_form', PSD_ACTIONS_READ, true) && !in_array('ticket_form', PSD_ACTIONS_WRITE, true) && in_array('ticket_create', PSD_ACTIONS_WRITE, true) && !in_array('ticket_create', PSD_ACTIONS_READ, true));
+t('text -> html: escaped twice (osTicket decodes once), keeps single breaks, splits paragraphs', psd_text_to_html("Hi <b>there</b> & \"you\"\nline two\n\nSecond para") === '<p>Hi &amp;lt;b&amp;gt;there&amp;lt;/b&amp;gt; &amp;amp; &amp;quot;you&amp;quot;<br />line two</p><p>Second para</p>');
+t('text -> html: one osTicket decode leaves the typed text intact (e.g. an address in angle brackets)', htmlspecialchars_decode(psd_text_to_html('John <john@example.com> wrote')) === '<p>John &lt;john@example.com&gt; wrote</p>');
+t('text -> html: CRLF handled, empty stays empty', psd_text_to_html("a\r\nb") === '<p>a<br />b</p>' && psd_text_to_html("  \n ") === '');
+t('text -> html: script text is inert', strpos(psd_text_to_html('<script>alert(1)</script>'), '<script') === false);
+$ok1 = ['user_id' => 6655, 'topic_id' => 3, 'status_id' => 1, 'subject' => '  Printer  not   working ', 'message' => "Printer\nis offline"];
+list($v, $e) = psd_ticket_create_post($ok1);
+t('ticket: valid request accepted, subject tidied', $e === null && $v['subject'] === 'Printer not working' && $v['user_id'] === 6655 && $v['topic_id'] === 3 && $v['status_id'] === 1);
+t('ticket: message kept as text and as html', $v['message'] === "Printer\nis offline" && $v['message_html'] === '<p>Printer<br />is offline</p>');
+t('ticket: no ccs by default, notice defaults to Alert All', $v['ccs'] === [] && $v['notice'] === 'all');
+list($v, $e) = psd_ticket_create_post($ok1 + ['ccs' => [7, '8', 7, 6655, 9], 'notice' => 'none']);
+t('ticket: ccs unique, the owner never copied to themselves', $e === null && $v['ccs'] === [7, 8, 9] && $v['notice'] === 'none');
+foreach (['user_id', 'topic_id', 'status_id'] as $k) { $r = $ok1; unset($r[$k]); list($v, $e) = psd_ticket_create_post($r); t('ticket refused without ' . $k, $v === null && is_string($e)); }
+foreach (['0', -1, 'abc', [], '1234567890', 1.5] as $i => $badid) { list($v, $e) = psd_ticket_create_post(['user_id' => $badid] + $ok1); t('ticket refused: bad user id #' . $i, $v === null); }
+foreach (['', '   ', "\n\t", null, ['x'], 5] as $i => $bs) { list($v, $e) = psd_ticket_create_post(['subject' => $bs] + $ok1); t('ticket refused: empty/bad subject #' . $i, $v === null && is_string($e)); }
+list($v, $e) = psd_ticket_create_post(['subject' => str_repeat('x', 256)] + $ok1);
+t('ticket refused: subject over 255', $v === null && strpos($e, '255') !== false);
+list($v, $e) = psd_ticket_create_post(['subject' => str_repeat('x', 51)] + $ok1, 50);
+t('ticket refused: subject over the form\'s own limit (50)', $v === null && strpos($e, '50') !== false);
+list($v, $e) = psd_ticket_create_post(['subject' => str_repeat('é', 50)] + $ok1, 50);
+t('ticket: the limit counts characters, not bytes', $e === null && preg_match_all('/./us', $v['subject']) === 50);
+list($v, $e) = psd_ticket_create_post(['subject' => "Line1\nLine2\tTab\x07bell"] + $ok1);
+t('ticket: a subject is one line, control characters removed', $e === null && $v['subject'] === 'Line1 Line2 Tabbell');
+list($v, $e) = psd_ticket_create_post(['subject' => "bad \xC3\x28 utf8"] + $ok1);
+t('ticket refused: invalid UTF-8 in the subject', $v === null);
+foreach (['', "  \n ", null, ['x']] as $i => $bm) { list($v, $e) = psd_ticket_create_post(['message' => $bm] + $ok1); t('ticket refused: empty/bad details #' . $i, $v === null); }
+list($v, $e) = psd_ticket_create_post(['message' => str_repeat('m', 20001)] + $ok1);
+t('ticket refused: details over 20000 characters', $v === null && strpos($e, '20000') !== false);
+list($v, $e) = psd_ticket_create_post(['message' => "a\x00b\x1Bc\nd"] + $ok1);
+t('ticket: control characters are stripped from the details, new lines kept', $e === null && $v['message'] === "abc\nd");
+list($v, $e) = psd_ticket_create_post($ok1 + ['ccs' => range(1, 21)]);
+t('ticket refused: more than 20 ccs', $v === null && strpos($e, '20') !== false);
+list($v, $e) = psd_ticket_create_post($ok1 + ['ccs' => range(1, 20)]);
+t('ticket: exactly 20 ccs accepted', $e === null && count($v['ccs']) === 20);
+foreach ([['ccs' => 'abc'], ['ccs' => [1, 'x']], ['ccs' => [[1]]], ['ccs' => [0]]] as $i => $c) { list($v, $e) = psd_ticket_create_post($c + $ok1); t('ticket refused: bad ccs #' . $i, $v === null); }
+list($v, $e) = psd_ticket_create_post(['notice' => null] + $ok1);
+t('ticket: a missing/null notice means the default (Alert All)', $e === null && $v['notice'] === 'all');
+foreach (['everyone', '', ['all'], 'ALL'] as $i => $bn) { list($v, $e) = psd_ticket_create_post(['notice' => $bn] + $ok1); t('ticket refused: bad notice #' . $i, $v === null); }
+foreach (['all', 'user', 'none'] as $n) { list($v, $e) = psd_ticket_create_post(['notice' => $n] + $ok1); t('ticket: notice ' . $n . ' accepted', $e === null && $v['notice'] === $n); }
+t('ticket: the caller cannot set source, assignee or department (not even looked at)', array_keys(psd_ticket_create_post($ok1 + ['source' => 'Web', 'assignId' => 's9', 'deptId' => 4, 'staffId' => 9])[0]) === ['user_id', 'topic_id', 'status_id', 'subject', 'message', 'message_html', 'ccs', 'notice']);
+t('default topic: "Request Support" wins, whatever its case or spacing', psd_default_topic([1 => 'General', 4 => ' request   SUPPORT '], 1) === 4);
+t('default topic: else osTicket\'s default when offered', psd_default_topic([1 => 'General', 2 => 'Sales'], 2) === 2);
+t('default topic: else the first offered; none -> 0', psd_default_topic([5 => 'A', 6 => 'B'], 99) === 5 && psd_default_topic([], 1) === 0);
+t('collaborator row shape', psd_collab_row('12', 'A B', 'a@b.co', 1) === ['id' => 12, 'name' => 'A B', 'email' => 'a@b.co', 'primary' => true]);
 echo "\n$ok passed, $bad failed\n"; exit($bad ? 1 : 0);

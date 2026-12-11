@@ -7,10 +7,16 @@
 
 ## What it does
 POST JSON, signed (HMAC-SHA256 of `<timestamp>\n<sha256(body)>`, headers `X-Portal-Timestamp`, `X-Portal-Signature`, 60 s), from an allow-listed address only.
-* Read: `selftest`, `card` (`user_id` -> user, organisation, their notes, user open/closed and company open/closed tickets), `note_list` (all sticky notes, or `refs` = up to 50 `{type,id}`).
+* Read: `selftest`, `card` (`user_id` -> user, organisation, their notes, user open/closed and company open/closed tickets), `note_list` (all sticky notes, or `refs` = up to 50 `{type,id}`),
+  `ticket_form` (`user_id`, optional `actor_email` -> everything the portal's new-ticket modal needs: the user, the organisation and the collaborators it adds automatically, help topics with the default
+  "Request Support", selectable statuses (Closed only for staff who may close), subject/details limits, what the actor may do).
 * Write (each names `actor_email`; refused unless it belongs to an ACTIVE osTicket staff member): `contact_update` (`target` user|org, `id`, `field` phone|notes, `value`),
   `note_add` (`type` u|c, `id`, `text`, `colour`, `expiry`), `note_edit` (`id_note`, `text`, `colour`, `expiry`, optional `base_changed` for a conflict check), `note_expire`.
-* Nothing else: no ticket changes, no replies, no deletes.
+* `ticket_create` (`user_id`, `topic_id`, `status_id`, `subject`, `message` plain text, optional `ccs` (<= 20 ticket-user ids), optional `notice` all|user|none): osTicket's own staff path
+  (`Ticket::open`) as the acting staff member - source Phone, assigned to that member, notice Alert All (default), signature "mine", the organisation's automatic collaborators added by osTicket,
+  department/SLA/due date/priority left to the help topic and system defaults. The caller cannot set source, assignee, team or department. The text is shown literally (escaped twice, see
+  `psd_text_to_html`). Tests: `php include/portal-staff/tests/test_lib.php` (helpers) and the staging end-to-end script.
+* Nothing else: no changes to existing tickets, no replies, no deletes.
 
 ## Rules enforced here (not in the caller)
 Writes call the SAME code as `scp/UserSearch.php`: `us_handle_update()` (updates BOTH the cdata table and the real `ost_form_entry_values`; phone = digits/space/+()- max 30, +44 -> 0;
