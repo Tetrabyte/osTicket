@@ -125,9 +125,29 @@ list($v, $e) = psd_ticket_create_post(['notice' => null] + $ok1);
 t('ticket: a missing/null notice means the default (Alert All)', $e === null && $v['notice'] === 'all');
 foreach (['everyone', '', ['all'], 'ALL'] as $i => $bn) { list($v, $e) = psd_ticket_create_post(['notice' => $bn] + $ok1); t('ticket refused: bad notice #' . $i, $v === null); }
 foreach (['all', 'user', 'none'] as $n) { list($v, $e) = psd_ticket_create_post(['notice' => $n] + $ok1); t('ticket: notice ' . $n . ' accepted', $e === null && $v['notice'] === $n); }
-t('ticket: the caller cannot set source, assignee or department (not even looked at)', array_keys(psd_ticket_create_post($ok1 + ['source' => 'Web', 'assignId' => 's9', 'deptId' => 4, 'staffId' => 9])[0]) === ['user_id', 'topic_id', 'status_id', 'subject', 'message', 'message_html', 'ccs', 'notice']);
+t('ticket: the caller cannot set source, assignee or department (not even looked at)', array_keys(psd_ticket_create_post($ok1 + ['source' => 'Web', 'assignId' => 's9', 'deptId' => 4, 'staffId' => 9])[0]) === ['user_id', 'topic_id', 'status_id', 'subject', 'message', 'message_format', 'message_html', 'ccs', 'notice']);
 t('default topic: "Request Support" wins, whatever its case or spacing', psd_default_topic([1 => 'General', 4 => ' request   SUPPORT '], 1) === 4);
 t('default topic: else osTicket\'s default when offered', psd_default_topic([1 => 'General', 2 => 'Sales'], 2) === 2);
 t('default topic: else the first offered; none -> 0', psd_default_topic([5 => 'A', 6 => 'B'], 99) === 5 && psd_default_topic([], 1) === 0);
 t('collaborator row shape', psd_collab_row('12', 'A B', 'a@b.co', 1) === ['id' => 12, 'name' => 'A B', 'email' => 'a@b.co', 'primary' => true]);
+
+// ---- the details as HTML (the portal's rich-text editor)
+t('html text: tags removed, entities decoded, nbsp is a space', psd_html_text('<p>Hello&nbsp;<b>wor</b>ld &amp; &lt;x&gt;</p>') === 'Hello world & <x>');
+foreach (['', '<p><br></p>', '<p>&nbsp;</p>', "<p> \n </p>", '<p><br /></p><p><br/></p>', '<img src="x">', '<p>&#160;</p>', null] as $i => $e) t('html text: an empty editor is empty #' . $i, psd_html_text($e) === '');
+t('html clean: real tags kept, typed < > written one level deeper (so osTicket\'s single decode leaves them), & kept', psd_clean_html('<p>John &lt;john@example.com&gt; wrote <b>this</b> &amp; left</p>') === '<p>John &amp;lt;john@example.com&amp;gt; wrote <b>this</b> &amp; left</p>');
+t('html clean: one decode (as osTicket does) gives back ordinary one-level entities', htmlspecialchars_decode(psd_clean_html('<p>a &lt;b&gt; c</p>')) === '<p>a &lt;b&gt; c</p>');
+t('html clean: an already-escaped literal "&lt;" the person typed (editor: &amp;lt;) is left alone', psd_clean_html('<p>&amp;lt;</p>') === '<p>&amp;lt;</p>');
+t('html clean: scripts are NOT removed here (osTicket\'s purifier does that) but nothing is made worse', strpos(psd_clean_html('<p>x</p><script>alert(1)</script>'), '<script>') !== false);
+t('html clean: control characters removed, new lines kept, trimmed', psd_clean_html("  <p>a\x00b\x1Bc</p>\n<p>d</p> ") === "<p>abc</p>\n<p>d</p>");
+t('html clean: invalid UTF-8, non-strings and over-long html are refused', psd_clean_html("<p>\xC3\x28</p>") === null && psd_clean_html(['x']) === null && psd_clean_html(null) === null && psd_clean_html(str_repeat('a', PSD_TICKET_HTML_MAX + 1)) === null && psd_clean_html(str_repeat('a', PSD_TICKET_HTML_MAX)) !== null);
+$h = $ok1; $h['message'] = '<p>Printer is <b>offline</b>.</p><ul><li>Tried a restart</li></ul><p>Mail from &lt;john@example.com&gt;</p>'; $h['message_format'] = 'html';
+list($v, $e) = psd_ticket_create_post($h);
+t('ticket html: accepted; format html; the html is kept (with the angle-bracket text protected)', $e === null && $v['message_format'] === 'html' && strpos($v['message_html'], '<b>offline</b>') !== false && strpos($v['message_html'], '<ul><li>Tried a restart</li></ul>') !== false && strpos($v['message_html'], '&amp;lt;john@example.com&amp;gt;') !== false, json_encode($v));
+t('ticket html: "message" is the plain text of it', $v['message'] === 'Printer is offline . Tried a restart Mail from <john@example.com>' || strpos($v['message'], 'Printer is offline') === 0, $v['message']);
+foreach (['<p><br></p>', '<p>&nbsp;</p>', '   ', '', null, ['x'], 7, '<img src="x">'] as $i => $emp) { $r = $h; $r['message'] = $emp; list($v, $e) = psd_ticket_create_post($r); t('ticket html refused: empty or bad editor content #' . $i, $v === null && is_string($e)); }
+$r = $h; $r['message'] = '<p>' . str_repeat('a', PSD_TICKET_HTML_MAX) . '</p>'; list($v, $e) = psd_ticket_create_post($r); t('ticket html refused: over 100000 characters', $v === null && strpos($e, '100000') !== false);
+foreach (['markdown', '', 5, ['html'], 'HTML'] as $i => $f) { $r = $ok1; $r['message_format'] = $f; list($v, $e) = psd_ticket_create_post($r); t('ticket refused: unknown details format #' . $i, $v === null && is_string($e)); }
+$r = $ok1; $r['message_format'] = null; list($v, $e) = psd_ticket_create_post($r); t('ticket: a missing/null format means plain text, as before', $e === null && $v['message_format'] === 'text' && $v['message_html'] === '<p>Printer<br />is offline</p>');
+t('ticket text: unchanged by the html work (still escaped twice)', psd_ticket_create_post(['message' => 'a <b>', 'message_format' => 'text'] + $ok1)[0]['message_html'] === '<p>a &amp;lt;b&amp;gt;</p>');
+t('PSD_TICKET_FORMATS is text and html only', PSD_TICKET_FORMATS === ['text', 'html']);
 echo "\n$ok passed, $bad failed\n"; exit($bad ? 1 : 0);

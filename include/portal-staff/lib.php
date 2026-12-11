@@ -12,6 +12,8 @@ const PSD_ACTIONS_READ = ['selftest', 'card', 'note_list', 'ticket_form'];
 const PSD_ACTIONS_WRITE = ['contact_update', 'note_add', 'note_edit', 'note_expire', 'user_create', 'ticket_create'];
 const PSD_TICKET_SUBJECT_MAX = 255;     // the ticket form's own subject field may set a lower limit (the door reads it from osTicket)
 const PSD_TICKET_MESSAGE_MAX = 20000;   // characters of plain text in the first message
+const PSD_TICKET_HTML_MAX = 100000;     // characters of HTML in the first message (the portal's rich-text editor)
+const PSD_TICKET_FORMATS = ['text', 'html'];
 const PSD_TICKET_CCS_MAX = 20;          // extra collaborators chosen by the staff member (the organisation's automatic ones are added by osTicket itself)
 const PSD_TICKET_NOTICES = ['all', 'user', 'none'];   // osTicket's own "Ticket Notice" values: Alert All / Alert to User / Do Not Send Alert
 
@@ -212,9 +214,33 @@ function psd_clean_text($v, $max, $multiline) {
     return (preg_match_all('/./us', $v) <= $max) ? $v : null;
 }
 
+/** The visible text of an HTML fragment (tags removed, entities decoded, non-breaking spaces as spaces), trimmed: '' means "nothing was written". */
+function psd_html_text($html) {
+    $t = html_entity_decode(strip_tags(str_replace(['<br>', '<br/>', '<br />'], ' ', (string) $html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    return trim(preg_replace('/[\s\x{00A0}]+/u', ' ', $t));
+}
+
 /**
- * What a new ticket from the portal's modal needs, checked: [clean array, null] or [null, message]. The clean array holds user_id, topic_id, status_id, subject, message (plain text),
- * message_html, ccs (unique ids, never the owner, at most PSD_TICKET_CCS_MAX) and notice (all|user|none, default all = osTicket's "Alert All"). Source, assignment and everything else are
+ * The HTML a rich-text editor produced, made ready for osTicket's message field: valid UTF-8, control characters removed, at most $max characters. osTicket then cleans it with its
+ * own HTML purifier (as it does for its own editor), so scripts, event handlers and unknown tags never reach the thread. ONE thing is done here: Format::safe_html() decodes &lt; and &gt;
+ * once before purifying, which would turn a typed "<john@example.com>" (the editor writes it as &lt;john@example.com&gt;) into a tag and drop it; those two entities are written one level
+ * deeper (&amp;lt; / &amp;gt;) so that single decode leaves the typed text intact. Real tags are untouched. Returns the html or null (bad text, too long).
+ */
+function psd_clean_html($v, $max = PSD_TICKET_HTML_MAX) {
+    if (!is_string($v) || !preg_match('//u', $v)) {
+        return null;
+    }
+    $v = str_replace(["\r\n", "\r"], "\n", $v);
+    $v = preg_replace('/[^\P{C}\n\t]/u', '', $v);
+    $v = trim($v);
+    if (preg_match_all('/./us', $v) > $max) {
+        return null;
+    }
+    return str_replace(['&lt;', '&gt;'], ['&amp;lt;', '&amp;gt;'], $v);
+}
+
+/**
+ * What a new ticket from the portal's modal needs, checked: [clean array, null] or [null, message]. The clean array holds user_id, topic_id, status_id, subject, message (plain text; for html the text it holds), message_format (text|html), message_html, ccs (unique ids, never the owner, at most PSD_TICKET_CCS_MAX) and notice (all|user|none, default all = osTicket's "Alert All"). Source, assignment and everything else are
  * fixed by the door, not by the caller.
  */
 function psd_ticket_create_post(array $r, $subjectMax = PSD_TICKET_SUBJECT_MAX) {
@@ -235,9 +261,23 @@ function psd_ticket_create_post(array $r, $subjectMax = PSD_TICKET_SUBJECT_MAX) 
     if ($subject === null || $subject === '') {
         return [null, 'A subject is required (up to ' . $subjectMax . ' characters).'];
     }
-    $message = psd_clean_text($r['message'] ?? null, PSD_TICKET_MESSAGE_MAX, true);
-    if ($message === null || $message === '') {
-        return [null, 'The details are required (up to ' . PSD_TICKET_MESSAGE_MAX . ' characters).'];
+    $format = $r['message_format'] ?? 'text';
+    if (!is_string($format) || !in_array($format, PSD_TICKET_FORMATS, true)) {
+        return [null, 'The details format is not valid.'];
+    }
+    if ($format === 'html') {
+        $html = psd_clean_html($r['message'] ?? null);
+        if ($html === null || psd_html_text($html) === '') {
+            return [null, 'The details are required (up to ' . PSD_TICKET_HTML_MAX . ' characters).'];
+        }
+        $message = psd_html_text($html);                      // the plain text of it (for the log and for callers that want a preview)
+        $messageHtml = $html;
+    } else {
+        $message = psd_clean_text($r['message'] ?? null, PSD_TICKET_MESSAGE_MAX, true);
+        if ($message === null || $message === '') {
+            return [null, 'The details are required (up to ' . PSD_TICKET_MESSAGE_MAX . ' characters).'];
+        }
+        $messageHtml = psd_text_to_html($message);
     }
     $ccs = [];
     $raw = $r['ccs'] ?? [];
@@ -260,7 +300,7 @@ function psd_ticket_create_post(array $r, $subjectMax = PSD_TICKET_SUBJECT_MAX) 
     if (!is_string($notice) || !in_array($notice, PSD_TICKET_NOTICES, true)) {
         return [null, 'The ticket notice is not valid.'];
     }
-    return [['user_id' => $user, 'topic_id' => $topic, 'status_id' => $status, 'subject' => $subject, 'message' => $message, 'message_html' => psd_text_to_html($message), 'ccs' => $ccs, 'notice' => $notice], null];
+    return [['user_id' => $user, 'topic_id' => $topic, 'status_id' => $status, 'subject' => $subject, 'message' => $message, 'message_format' => $format, 'message_html' => $messageHtml, 'ccs' => $ccs, 'notice' => $notice], null];
 }
 
 /** The help topic the form starts on: the one named "Request Support" if it is offered, else osTicket's own default if offered, else the first. $topics = [id => name]. */

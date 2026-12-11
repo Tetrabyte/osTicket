@@ -12,7 +12,7 @@ POST JSON, signed (HMAC-SHA256 of `<timestamp>\n<sha256(body)>`, headers `X-Port
   "Request Support", selectable statuses (Closed only for staff who may close), subject/details limits, what the actor may do).
 * Write (each names `actor_email`; refused unless it belongs to an ACTIVE osTicket staff member): `contact_update` (`target` user|org, `id`, `field` phone|notes, `value`),
   `note_add` (`type` u|c, `id`, `text`, `colour`, `expiry`), `note_edit` (`id_note`, `text`, `colour`, `expiry`, optional `base_changed` for a conflict check), `note_expire`.
-* `ticket_create` (`user_id`, `topic_id`, `status_id`, `subject`, `message` plain text, optional `ccs` (<= 20 ticket-user ids), optional `notice` all|user|none): osTicket's own staff path
+* `ticket_create` (`user_id`, `topic_id`, `status_id`, `subject`, `message` plain text, or HTML when `message_format` is `html` (default `text`; HTML is size-capped and then purified by osTicket), optional `ccs` (<= 20 ticket-user ids), optional `notice` all|user|none): osTicket's own staff path
   (`Ticket::open`) as the acting staff member - source Phone, assigned to that member, notice Alert All (default), signature "mine", the organisation's automatic collaborators added by osTicket,
   department/SLA/due date/priority left to the help topic and system defaults. The caller cannot set source, assignee, team or department. The text is shown literally (escaped twice, see
   `psd_text_to_html`). Tests: `php include/portal-staff/tests/test_lib.php` (helpers) and the staging end-to-end script.
