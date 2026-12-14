@@ -65,10 +65,10 @@ class PortalStaffApi {
             header('Allow: POST');
             self::out(405, array('error' => 'POST only.'));
         }
-        if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > PSD_MAX_REQUEST)
+        if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > PSD_MAX_REQUEST_TICKET)
             self::out(413, array('error' => 'Request too large.'));
-        $body = (string) file_get_contents('php://input', false, null, 0, PSD_MAX_REQUEST + 1);
-        if (strlen($body) > PSD_MAX_REQUEST)
+        $body = (string) file_get_contents('php://input', false, null, 0, PSD_MAX_REQUEST_TICKET + 1);
+        if (strlen($body) > PSD_MAX_REQUEST_TICKET)
             self::out(413, array('error' => 'Request too large.'));
         if (!psd_verify($c['secret'], (string) ($_SERVER['HTTP_X_PORTAL_TIMESTAMP'] ?? ''), (string) ($_SERVER['HTTP_X_PORTAL_SIGNATURE'] ?? ''), $body)) {
             error_log('portal-staff: bad signature from ' . $ip);
@@ -78,6 +78,9 @@ class PortalStaffApi {
         if (!is_array($req) || !isset($req['action']) || !is_string($req['action']))
             self::out(400, array('error' => 'Bad request.'));
         $action = $req['action'];
+        if ($action !== 'ticket_create' && strlen($body) > PSD_MAX_REQUEST)
+            self::out(413, array('error' => 'Request too large.'));
+        unset($body);
         try {
             if (in_array($action, PSD_ACTIONS_WRITE, true)) {
                 $staff = self::actor($req);                                   // every write names an active osTicket staff member (the portal user's email)
@@ -405,6 +408,20 @@ class PortalStaffApi {
     }
 
     /** What the portal's new-ticket modal needs for one ticket user: who, the organisation and the collaborators it adds by itself, help topics, statuses, limits, and what the actor may do. */
+    /** What the ticket system itself will take as attachments (its own settings), capped by the door's own limits. */
+    static function attachmentRules() {
+        global $cfg;
+        $max = (int) $cfg->getMaxFileSize();
+        return array(
+            'enabled' => (bool) $cfg->allowAttachments(),
+            'max_files' => PSD_TICKET_FILES_MAX,
+            'max_file_bytes' => $max > 0 ? $max : PSD_TICKET_FILES_TOTAL,
+            'max_total_bytes' => PSD_TICKET_FILES_TOTAL,
+            'allowed_types' => (string) $cfg->getAllowedFileTypes(),
+            'image_types' => array('image/png', 'image/jpeg', 'image/gif', 'image/webp'),
+        );
+    }
+
     static function do_ticket_form($req) {
         global $cfg;
         $uid = psd_id($req['user_id'] ?? null);
@@ -448,6 +465,7 @@ class PortalStaffApi {
             'subject_max' => self::ticketSubjectMax(),
             'message_max' => PSD_TICKET_MESSAGE_MAX,
             'ccs_max' => PSD_TICKET_CCS_MAX,
+            'attachments' => self::attachmentRules(),
             'actor' => $staff ? array('id' => (int) $staff->getId(), 'name' => (string) $staff->getName(), 'can_create' => (bool) $staff->hasPerm(Ticket::PERM_CREATE, false),
                 'can_assign' => (bool) $staff->hasPerm(Ticket::PERM_ASSIGN, false)) : null,
         );
@@ -458,9 +476,20 @@ class PortalStaffApi {
      * automatic collaborators added by osTicket, the chosen extra collaborators, notice "Alert All" (osTicket's own default), the "my signature" setting, no response, no internal note.
      * Department, SLA, due date and priority are left to the help topic and the system defaults. The acting person must be an ACTIVE staff member allowed to create tickets.
      */
+    /** Files stored on the ticket's first message (attachments and inline pictures). */
+    static function attachmentCount($t) {
+        try {
+            $rows = self::fetch('SELECT COUNT(*) AS n FROM ' . TABLE_PREFIX . 'attachment a JOIN ' . TABLE_PREFIX . 'thread_entry e ON e.id = a.object_id AND a.type = ? JOIN ' . TABLE_PREFIX . "thread t ON t.id = e.thread_id AND t.object_type = 'T' WHERE t.object_id = ?", 'si', array('H', (int) $t->getId()));
+            return $rows ? (int) $rows[0]['n'] : null;
+        } catch (Throwable $e) {
+            return null;
+        }
+    }
+
     static function do_ticket_create($req, $staff) {
         global $thisstaff;
-        list($p, $err) = psd_ticket_create_post($req, self::ticketSubjectMax());
+        $rules = self::attachmentRules();
+        list($p, $err) = psd_ticket_create_post($req, self::ticketSubjectMax(), $rules['max_file_bytes'], $rules['allowed_types']);
         if ($err !== null)
             throw new PortalStaffError(400, $err);
         $st = Staff::lookup($staff['staff_id']);
@@ -483,11 +512,14 @@ class PortalStaffApi {
         foreach ($p['ccs'] as $cid)
             if (!User::lookup($cid))
                 throw new PortalStaffError(400, 'One of the users to copy in no longer exists.', 'bad_cc');
+        if (!$rules['enabled'] && ($p['files'] || stripos($p['message_html'], 'data:image') !== false))
+            throw new PortalStaffError(400, 'The ticket system is set not to accept attachments.', 'no_attachments');
         $thisstaff = $st;                                   // Ticket::open() and everything it calls act as this staff member
         $vars = array(
             'uid' => $p['user_id'], 'topicId' => $p['topic_id'], 'deptId' => '', 'source' => 'Phone', 'statusId' => $p['status_id'],
             'subject' => $p['subject'], 'message' => $p['message_html'], 'ccs' => $p['ccs'],
             'assignId' => 's' . (int) $st->getId(), 'reply-to' => $p['notice'], 'signature' => 'mine',
+            'attachments' => $p['files'],
             'response' => '', 'note' => '', 'slaId' => '', 'duedate' => '', 'cannedResponseId' => 0, 'ip_address' => (string) ($_SERVER['REMOTE_ADDR'] ?? ''),
         );
         $errors = array();
@@ -507,7 +539,7 @@ class PortalStaffApi {
         return array('ok' => true, 'ticket' => array(
             'id' => (int) $t->getId(), 'number' => (string) $t->getNumber(), 'subject' => (string) $t->getSubject(),
             'status' => $status ? (string) $status->getName() : '', 'assigned_to' => $owner ? (string) $owner->getName() : '',
-            'collaborators' => count($t->getCollaborators()),
-        ), 'log' => 'ticket #' . (int) $t->getId() . ' ' . $t->getNumber() . ' for user #' . $p['user_id'] . ', cc ' . count($p['ccs']));
+            'collaborators' => count($t->getCollaborators()), 'attachments' => self::attachmentCount($t),
+        ), 'log' => 'ticket #' . (int) $t->getId() . ' ' . $t->getNumber() . ' for user #' . $p['user_id'] . ', cc ' . count($p['ccs']) . ', files ' . count($p['files']));
     }
 }

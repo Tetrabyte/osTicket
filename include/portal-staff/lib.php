@@ -4,7 +4,11 @@
  * Used by api/portal-staff.php. See that file for what the endpoint does and the rules it enforces.
  */
 
-const PSD_MAX_REQUEST = 262144;        // bytes of request body (notes are small; nothing here carries attachments)
+const PSD_MAX_REQUEST = 262144;        // bytes of request body for every action except ticket_create (notes are small)
+const PSD_MAX_REQUEST_TICKET = 24000000;   // ticket_create may carry attachments (base64) and pasted images
+const PSD_TICKET_FILES_MAX = 10;        // attachments per ticket
+const PSD_TICKET_FILES_TOTAL = 15728640;   // bytes: attachments + pictures inside the details, all together
+const PSD_DENIED_EXT = ['php', 'php3', 'php4', 'php5', 'php7', 'phtml', 'phar', 'pht', 'htaccess', 'htpasswd', 'cgi', 'pl', 'asp', 'aspx', 'jsp'];   // never accepted, whatever the ticket system's own list says
 const PSD_TARGETS = ['user', 'org'];
 const PSD_FIELDS = ['phone', 'notes'];
 const PSD_NOTE_TYPES = ['u', 'c'];     // u = user note, c = company (organisation) note, as in the osTicket `notes` table
@@ -226,7 +230,18 @@ function psd_html_text($html) {
  * once before purifying, which would turn a typed "<john@example.com>" (the editor writes it as &lt;john@example.com&gt;) into a tag and drop it; those two entities are written one level
  * deeper (&amp;lt; / &amp;gt;) so that single decode leaves the typed text intact. Real tags are untouched. Returns the html or null (bad text, too long).
  */
-function psd_clean_html($v, $max = PSD_TICKET_HTML_MAX) {
+function psd_clean_html($v, $max = PSD_TICKET_HTML_MAX, &$inlineBytes = null) {
+    $inlineBytes = 0;
+    if (!is_string($v)) {
+        return null;
+    }
+    // Pictures pasted or inserted in the editor arrive as data:image URIs: the text around them is what is counted and cleaned; osTicket itself extracts, checks and stores them.
+    $uris = [];
+    $v = preg_replace_callback('~data:image/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/]+={0,2}~i', function ($m) use (&$uris, &$inlineBytes) {
+        $inlineBytes += (int) ((strlen($m[0]) - strpos($m[0], ',') - 1) * 3 / 4);
+        $uris[] = $m[0];
+        return '@@PSDIMG' . (count($uris) - 1) . '@@';
+    }, $v);
     if (!is_string($v) || !preg_match('//u', $v)) {
         return null;
     }
@@ -236,14 +251,94 @@ function psd_clean_html($v, $max = PSD_TICKET_HTML_MAX) {
     if (preg_match_all('/./us', $v) > $max) {
         return null;
     }
-    return str_replace(['&lt;', '&gt;'], ['&amp;lt;', '&amp;gt;'], $v);
+    $v = str_replace(['&lt;', '&gt;'], ['&amp;lt;', '&amp;gt;'], $v);
+    return preg_replace_callback('/@@PSDIMG(\d+)@@/', function ($m) use ($uris) { return $uris[(int) $m[1]] ?? ''; }, $v);
+}
+
+/** A name safe to store: no path, no control characters, at most 120 characters, never empty. */
+function psd_clean_filename($n) {
+    $n = is_string($n) ? $n : '';
+    $n = preg_match('//u', $n) ? $n : '';
+    $n = preg_replace('~[\x00-\x1f\x7f\\\\/:*?"<>|]+~u', '_', $n);
+    $n = trim($n, " .\t");
+    if (mb_strlen($n) > 120) {
+        $ext = pathinfo($n, PATHINFO_EXTENSION);
+        $n = mb_substr(pathinfo($n, PATHINFO_FILENAME), 0, 110) . ($ext !== '' ? '.' . mb_substr($ext, 0, 8) : '');
+    }
+    return $n === '' ? 'file' : $n;
+}
+
+/** Is this file name's extension allowed? $allowed is osTicket's "allowed file types" setting (".doc, .pdf, .png" or "*" or empty = any). */
+function psd_ext_allowed($name, $allowed) {
+    $ext = strtolower(pathinfo((string) $name, PATHINFO_EXTENSION));
+    if ($ext === '' || in_array($ext, PSD_DENIED_EXT, true)) {
+        return false;
+    }
+    if (preg_match('/\.(php\d*|phtml|phar|pht)(\.|$)/i', (string) $name)) {
+        return false;                                   // double extensions such as evil.php.png
+    }
+    $allowed = strtolower(trim((string) $allowed));
+    if ($allowed === '' || $allowed === '*' || $allowed === '.*') {
+        return true;
+    }
+    foreach (preg_split('/[\s,;]+/', $allowed) as $a) {
+        if ($a !== '' && ltrim($a, '.*') === $ext) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * The attachments of a new ticket, checked: [list of {name, data (raw bytes), type}, null] or [null, message]. $raw = list of {name, data (base64)}; $maxFile = osTicket's own per-file limit in bytes (0 = none),
+ * $allowed = its allowed-file-types setting, $inlineBytes = size of pictures already inside the details (they share the total).
+ */
+function psd_ticket_files($raw, $maxFile, $allowed, $inlineBytes = 0) {
+    if ($raw === null || $raw === []) {
+        return [[], null];
+    }
+    if (!is_array($raw) || count($raw) > PSD_TICKET_FILES_MAX) {
+        return [null, 'At most ' . PSD_TICKET_FILES_MAX . ' files can be attached.'];
+    }
+    $out = [];
+    $total = (int) $inlineBytes;
+    foreach ($raw as $f) {
+        if (!is_array($f) || !isset($f['name'], $f['data']) || !is_string($f['name']) || !is_string($f['data'])) {
+            return [null, 'An attachment is not valid.'];
+        }
+        $name = psd_clean_filename($f['name']);
+        $data = base64_decode($f['data'], true);
+        if ($data === false || $data === '') {
+            return [null, 'The attachment "' . $name . '" is empty or damaged.'];
+        }
+        if (!psd_ext_allowed($name, $allowed)) {
+            return [null, 'Files of that type cannot be attached: "' . $name . '".'];
+        }
+        if ($maxFile > 0 && strlen($data) > $maxFile) {
+            return [null, 'The attachment "' . $name . '" is larger than the ' . round($maxFile / 1048576, 1) . ' MB limit.'];
+        }
+        $total += strlen($data);
+        if ($total > PSD_TICKET_FILES_TOTAL) {
+            return [null, 'The attachments and pictures are over the ' . round(PSD_TICKET_FILES_TOTAL / 1048576) . ' MB total limit.'];
+        }
+        $type = 'application/octet-stream';
+        if (function_exists('finfo_buffer') && ($fi = finfo_open(FILEINFO_MIME_TYPE))) {
+            $t = finfo_buffer($fi, $data);
+            finfo_close($fi);
+            if (is_string($t) && preg_match('~^[a-z0-9.+-]+/[a-z0-9.+-]+$~i', $t)) {
+                $type = strtolower($t);
+            }
+        }
+        $out[] = ['name' => $name, 'data' => $data, 'type' => $type];
+    }
+    return [$out, null];
 }
 
 /**
  * What a new ticket from the portal's modal needs, checked: [clean array, null] or [null, message]. The clean array holds user_id, topic_id, status_id, subject, message (plain text; for html the text it holds), message_format (text|html), message_html, ccs (unique ids, never the owner, at most PSD_TICKET_CCS_MAX) and notice (all|user|none, default all = osTicket's "Alert All"). Source, assignment and everything else are
  * fixed by the door, not by the caller.
  */
-function psd_ticket_create_post(array $r, $subjectMax = PSD_TICKET_SUBJECT_MAX) {
+function psd_ticket_create_post(array $r, $subjectMax = PSD_TICKET_SUBJECT_MAX, $maxFile = 0, $allowedTypes = '*') {
     $subjectMax = max(10, min(PSD_TICKET_SUBJECT_MAX, (int) $subjectMax));
     $user = psd_id($r['user_id'] ?? null);
     $topic = psd_id($r['topic_id'] ?? null);
@@ -266,13 +361,15 @@ function psd_ticket_create_post(array $r, $subjectMax = PSD_TICKET_SUBJECT_MAX) 
         return [null, 'The details format is not valid.'];
     }
     if ($format === 'html') {
-        $html = psd_clean_html($r['message'] ?? null);
-        if ($html === null || psd_html_text($html) === '') {
+        $inline = 0;
+        $html = psd_clean_html($r['message'] ?? null, PSD_TICKET_HTML_MAX, $inline);
+        if ($html === null || (psd_html_text(preg_replace('~data:image/[a-z+.-]+;base64,[A-Za-z0-9+/=]+~i', '', $html)) === '' && $inline === 0)) {
             return [null, 'The details are required (up to ' . PSD_TICKET_HTML_MAX . ' characters).'];
         }
         $message = psd_html_text($html);                      // the plain text of it (for the log and for callers that want a preview)
         $messageHtml = $html;
     } else {
+        $inline = 0;
         $message = psd_clean_text($r['message'] ?? null, PSD_TICKET_MESSAGE_MAX, true);
         if ($message === null || $message === '') {
             return [null, 'The details are required (up to ' . PSD_TICKET_MESSAGE_MAX . ' characters).'];
@@ -296,11 +393,18 @@ function psd_ticket_create_post(array $r, $subjectMax = PSD_TICKET_SUBJECT_MAX) 
     if (count($ccs) > PSD_TICKET_CCS_MAX) {
         return [null, 'At most ' . PSD_TICKET_CCS_MAX . ' extra users can be copied in.'];
     }
+    list($files, $ferr) = psd_ticket_files($r['files'] ?? null, (int) $maxFile, $allowedTypes, $inline);
+    if ($files === null) {
+        return [null, $ferr];
+    }
+    if ($inline > PSD_TICKET_FILES_TOTAL) {
+        return [null, 'The pictures in the details are over the ' . round(PSD_TICKET_FILES_TOTAL / 1048576) . ' MB total limit.'];
+    }
     $notice = $r['notice'] ?? 'all';
     if (!is_string($notice) || !in_array($notice, PSD_TICKET_NOTICES, true)) {
         return [null, 'The ticket notice is not valid.'];
     }
-    return [['user_id' => $user, 'topic_id' => $topic, 'status_id' => $status, 'subject' => $subject, 'message' => $message, 'message_format' => $format, 'message_html' => $messageHtml, 'ccs' => $ccs, 'notice' => $notice], null];
+    return [['user_id' => $user, 'topic_id' => $topic, 'status_id' => $status, 'subject' => $subject, 'message' => $message, 'message_format' => $format, 'message_html' => $messageHtml, 'ccs' => $ccs, 'notice' => $notice, 'files' => $files], null];
 }
 
 /** The help topic the form starts on: the one named "Request Support" if it is offered, else osTicket's own default if offered, else the first. $topics = [id => name]. */

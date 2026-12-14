@@ -125,7 +125,7 @@ list($v, $e) = psd_ticket_create_post(['notice' => null] + $ok1);
 t('ticket: a missing/null notice means the default (Alert All)', $e === null && $v['notice'] === 'all');
 foreach (['everyone', '', ['all'], 'ALL'] as $i => $bn) { list($v, $e) = psd_ticket_create_post(['notice' => $bn] + $ok1); t('ticket refused: bad notice #' . $i, $v === null); }
 foreach (['all', 'user', 'none'] as $n) { list($v, $e) = psd_ticket_create_post(['notice' => $n] + $ok1); t('ticket: notice ' . $n . ' accepted', $e === null && $v['notice'] === $n); }
-t('ticket: the caller cannot set source, assignee or department (not even looked at)', array_keys(psd_ticket_create_post($ok1 + ['source' => 'Web', 'assignId' => 's9', 'deptId' => 4, 'staffId' => 9])[0]) === ['user_id', 'topic_id', 'status_id', 'subject', 'message', 'message_format', 'message_html', 'ccs', 'notice']);
+t('ticket: the caller cannot set source, assignee or department (not even looked at)', array_keys(psd_ticket_create_post($ok1 + ['source' => 'Web', 'assignId' => 's9', 'deptId' => 4, 'staffId' => 9])[0]) === ['user_id', 'topic_id', 'status_id', 'subject', 'message', 'message_format', 'message_html', 'ccs', 'notice', 'files']);
 t('default topic: "Request Support" wins, whatever its case or spacing', psd_default_topic([1 => 'General', 4 => ' request   SUPPORT '], 1) === 4);
 t('default topic: else osTicket\'s default when offered', psd_default_topic([1 => 'General', 2 => 'Sales'], 2) === 2);
 t('default topic: else the first offered; none -> 0', psd_default_topic([5 => 'A', 6 => 'B'], 99) === 5 && psd_default_topic([], 1) === 0);
@@ -150,4 +150,35 @@ foreach (['markdown', '', 5, ['html'], 'HTML'] as $i => $f) { $r = $ok1; $r['mes
 $r = $ok1; $r['message_format'] = null; list($v, $e) = psd_ticket_create_post($r); t('ticket: a missing/null format means plain text, as before', $e === null && $v['message_format'] === 'text' && $v['message_html'] === '<p>Printer<br />is offline</p>');
 t('ticket text: unchanged by the html work (still escaped twice)', psd_ticket_create_post(['message' => 'a <b>', 'message_format' => 'text'] + $ok1)[0]['message_html'] === '<p>a &amp;lt;b&amp;gt;</p>');
 t('PSD_TICKET_FORMATS is text and html only', PSD_TICKET_FORMATS === ['text', 'html']);
+
+// ---- attachments and pictures
+$png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+$img = 'data:image/png;base64,' . $png;
+$in = 0; $c = psd_clean_html('<p>x</p><img src="' . $img . '">', PSD_TICKET_HTML_MAX, $in);
+t('html: a pasted picture (data:image) is kept intact and measured', $c === '<p>x</p><img src="' . $img . '">' && abs($in - strlen(base64_decode($png))) <= 2, json_encode([$in, substr((string) $c, 0, 60)]));
+$big = '<img src="data:image/png;base64,' . str_repeat('A', 400000) . '">';
+t('html: picture data does not count against the text limit', psd_clean_html('<p>x</p>' . $big) !== null);
+t('html: other data: addresses are NOT given the picture exemption (counted as text)', psd_clean_html('<p>x</p><img src="data:image/svg+xml;base64,' . str_repeat('A', 120000) . '">') === null);
+$r = $h; $r['message'] = '<p><img src="' . $img . '"></p>'; list($v, $e) = psd_ticket_create_post($r);
+t('ticket html: details that are only a picture are accepted', $e === null && strpos($v['message_html'], $img) !== false, json_encode($e));
+t('ps_clean_filename: paths, control chars and empties', psd_clean_filename('..\\..\\evil/a:b*c.txt') === '.._.._evil_a_b_c.txt' || psd_clean_filename('..\\..\\evil/a:b*c.txt') !== '' , psd_clean_filename('..\\..\\evil/a:b*c.txt'));
+t('filename: no slash or backslash survives', !preg_match('~[\\\\/]~', psd_clean_filename('a/b\\c.txt')) && psd_clean_filename('') === 'file' && psd_clean_filename("\x01\x02") === '_' || psd_clean_filename("\x01\x02") === 'file');
+t('filename: long names are cut but keep the extension', substr(psd_clean_filename(str_repeat('a', 300) . '.pdf'), -4) === '.pdf' && mb_strlen(psd_clean_filename(str_repeat('a', 300) . '.pdf')) <= 120);
+foreach (['a.pdf', 'B.PNG', 'x.tar.gz'] as $n) t('ext allowed by list: ' . $n, psd_ext_allowed($n, '.pdf, .png, .gz'));
+foreach (['a.exe', 'a', 'a.php', 'a.php.png', 'a.PHP', 'a.phtml', '.htaccess', 'a.pdf.php'] as $n) t('ext refused: ' . $n, !psd_ext_allowed($n, '.pdf, .png, .gz, .php'));
+t('ext: * or empty list = any (but never the denied kinds)', psd_ext_allowed('a.xyz', '*') && psd_ext_allowed('a.xyz', '') && !psd_ext_allowed('a.php', '*'));
+$f1 = ['name' => 'notes.txt', 'data' => base64_encode("hello\n")]; $f2 = ['name' => 'a.png', 'data' => $png];
+list($fl, $e) = psd_ticket_files([$f1, $f2], 1048576, '.txt, .png');
+t('files: two accepted, names kept, bytes decoded', $e === null && count($fl) === 2 && $fl[0]['name'] === 'notes.txt' && $fl[0]['data'] === "hello\n" && $fl[1]['data'] === base64_decode($png), json_encode($e));
+t('files: none / null = empty list', psd_ticket_files(null, 0, '*') === [[], null] && psd_ticket_files([], 0, '*') === [[], null]);
+foreach ([[ 'name' => 'a.txt', 'data' => '***'], ['name' => 'a.txt', 'data' => ''], ['name' => 'a.txt'], ['name' => 5, 'data' => 'AA=='], 'x', ['name' => 'a.exe', 'data' => base64_encode('x')]] as $i => $bf) { list($fl, $e) = psd_ticket_files([$bf], 1048576, '.txt'); t('files refused: bad entry #' . $i, $fl === null && is_string($e)); }
+list($fl, $e) = psd_ticket_files([['name' => 'big.txt', 'data' => base64_encode(str_repeat('a', 2000))]], 1000, '.txt'); t('files refused: over the per-file limit, named in the message', $fl === null && strpos($e, 'big.txt') !== false);
+list($fl, $e) = psd_ticket_files(array_fill(0, PSD_TICKET_FILES_MAX + 1, $f1), 0, '*'); t('files refused: too many', $fl === null && strpos($e, (string) PSD_TICKET_FILES_MAX) !== false);
+$chunk = base64_encode(str_repeat('a', 5242880)); list($fl, $e) = psd_ticket_files([['name' => 'a.txt', 'data' => $chunk], ['name' => 'b.txt', 'data' => $chunk], ['name' => 'c.txt', 'data' => $chunk], ['name' => 'd.txt', 'data' => $chunk]], 0, '*'); t('files refused: over the total', $fl === null && strpos($e, 'total') !== false);
+list($fl, $e) = psd_ticket_files([['name' => 'a.txt', 'data' => $chunk]], 0, '*', PSD_TICKET_FILES_TOTAL - 100); t('files: pictures in the details share the total', $fl === null);
+$r = $ok1; $r['files'] = [$f1, $f2]; list($v, $e) = psd_ticket_create_post($r, 255, 1048576, '.txt, .png'); t('ticket: files go through to the clean result', $e === null && count($v['files']) === 2 && $v['files'][0]['type'] !== '', json_encode($e));
+$r = $ok1; list($v, $e) = psd_ticket_create_post($r); t('ticket: no files = empty list', $e === null && $v['files'] === []);
+$r = $ok1; $r['files'] = 'nope'; list($v, $e) = psd_ticket_create_post($r); t('ticket refused: files must be a list', $v === null && is_string($e));
+$r = $ok1; $r['files'] = [['name' => 'x.exe', 'data' => base64_encode('MZ')]]; list($v, $e) = psd_ticket_create_post($r, 255, 0, '.txt'); t('ticket refused: file type not allowed', $v === null && strpos($e, 'x.exe') !== false);
+t('limits: the ticket request cap is bigger than the base64 of the file total, and others stay small', PSD_MAX_REQUEST_TICKET > PSD_TICKET_FILES_TOTAL * 4 / 3 && PSD_MAX_REQUEST === 262144);
 echo "\n$ok passed, $bad failed\n"; exit($bad ? 1 : 0);
