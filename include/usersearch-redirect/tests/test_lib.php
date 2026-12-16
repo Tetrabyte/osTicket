@@ -3,7 +3,7 @@
 require __DIR__ . '/../lib.php';
 $ok = 0; $bad = 0;
 function t($n, $c, $info = '') { global $ok, $bad; echo ($c ? "ok   " : "FAIL ") . $n . (!$c && $info !== '' ? '  -> ' . $info : '') . "\n"; $c ? $ok++ : $bad++; }
-$H = 'https://portal.remoteit.co.uk/home/index.php';
+$H = 'https://citadel.tbyte.com/home/index.php';
 $go = function (array $get, $m = 'GET') { return usersearch_portal_target($get, $m); };
 
 // the three addresses Ashley named

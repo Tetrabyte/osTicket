@@ -2,7 +2,7 @@
 
 /*************************************************************************
     Ticket Search now lives in the Tbyte Portal:
-        https://portal.remoteit.co.uk/ticket-search/
+        https://citadel.tbyte.com/ticket-search/
 
     The portal asks this ticket system's read-only search endpoint
     (include/api.ticketlist.php, GET /api/http.php/tickets/search.json) for the
@@ -24,6 +24,6 @@ if ($q !== '')
 if (in_array($andor, array('or', 'phrase'), true))
     $params['mode'] = $andor;
 
-header('Location: https://portal.remoteit.co.uk/ticket-search/'
+header('Location: https://citadel.tbyte.com/ticket-search/'
     . ($params ? '?'.http_build_query($params, '', '&', PHP_QUERY_RFC3986) : ''), true, 302);
 exit;

@@ -17,7 +17,7 @@ require_once INCLUDE_DIR.'tbyte.contactauth.php';
 if ($__tbyteAuthButton = TbyteContactAuth::ticketAuthorisedButtonHtml($ticket->getOwnerId()))
     echo ' '.$__tbyteAuthButton."\n";
 ?>
-                        <a class='btn btn-sm no-pjax' target="_blank" href='https://portal.remoteit.co.uk/quotes/new.php?orgid=<?php echo $user->getOrgId(); ?>&ticket=<?php echo $ticket->getNumber(); ?>' style="--bs-btn-padding-y: .25rem !important; --bs-btn-padding-x: .5rem !important; background-color:#6F42C1; border-color:#6F42C1; color:#fff;">
+                        <a class='btn btn-sm no-pjax' target="_blank" href='https://citadel.tbyte.com/quotes/new.php?orgid=<?php echo $user->getOrgId(); ?>&ticket=<?php echo $ticket->getNumber(); ?>' style="--bs-btn-padding-y: .25rem !important; --bs-btn-padding-x: .5rem !important; background-color:#6F42C1; border-color:#6F42C1; color:#fff;">
                         <i class="bi bi-cart4"></i> <?php echo __('Create Quote'); ?>
                         </a>
                         <?php
@@ -36,7 +36,7 @@ if ($__tbyteAuthButton = TbyteContactAuth::ticketAuthorisedButtonHtml($ticket->g
                         }
                         $__ticketQuotes = array();
                         if ($__quoteApiToken) {
-                            $__quoteApiUrl = 'https://portal.remoteit.co.uk/quotes/api-by-ticket.php?ticket=' . urlencode($ticket->getNumber());
+                            $__quoteApiUrl = 'https://citadel.tbyte.com/quotes/api-by-ticket.php?ticket=' . urlencode($ticket->getNumber());
                             $__quoteApiContext = stream_context_create(array(
                                 'http' => array(
                                     'method' => 'GET',

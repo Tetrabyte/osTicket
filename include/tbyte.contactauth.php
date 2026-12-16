@@ -18,7 +18,7 @@
  */
 class TbyteContactAuth {
 
-    const PORTAL_URL = 'https://portal.remoteit.co.uk';
+    const PORTAL_URL = 'https://citadel.tbyte.com';
 
     /**
      * The Font Awesome stylesheet scp/UserSearch.php loads. The ticket page does not load

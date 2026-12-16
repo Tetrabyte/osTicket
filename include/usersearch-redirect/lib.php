@@ -3,17 +3,17 @@
     User Search has moved to the Tbyte Portal (Ashley, 2026-12-08): its home page now does what scp/UserSearch.php did (phone search, one contact, sticky notes, the ticket lists)
     inside the Omnisearch box. A GET of scp/UserSearch.php is sent to the matching portal address, before anything else runs - no staff login is asked for here, the portal asks for its own.
 
-        UserSearch.php?UserId=35           ->  https://portal.remoteit.co.uk/home/index.php?userid=35
-        UserSearch.php?tel=02037587000     ->  https://portal.remoteit.co.uk/home/index.php?tel=02037587000
-        UserSearch.php?keyword=<text>      ->  https://portal.remoteit.co.uk/home/index.php?keyword=<text>     (every ticket user it matches)
-        UserSearch.php  (anything else)    ->  https://portal.remoteit.co.uk/home/index.php
+        UserSearch.php?UserId=35           ->  https://citadel.tbyte.com/home/index.php?userid=35
+        UserSearch.php?tel=02037587000     ->  https://citadel.tbyte.com/home/index.php?tel=02037587000
+        UserSearch.php?keyword=<text>      ->  https://citadel.tbyte.com/home/index.php?keyword=<text>     (every ticket user it matches)
+        UserSearch.php  (anything else)    ->  https://citadel.tbyte.com/home/index.php
 
     The old page's own order is kept: UserId first, then keyword, then tel. Only GET and HEAD are redirected: a form posted from a page that was already open still reaches the old
     handler, which ends with a GET back to the old page, which is redirected here. ?legacy=1 opens the old page as it was (to undo this for good, remove the hook from scp/UserSearch.php).
     Everything is rebuilt from the values - nothing from the request is copied into the address except a number or an encoded string, and the host is fixed.
 **********************************************************************/
 if (!defined('TBYTE_PORTAL_HOME_URL')) {
-    define('TBYTE_PORTAL_HOME_URL', 'https://portal.remoteit.co.uk/home/index.php');
+    define('TBYTE_PORTAL_HOME_URL', 'https://citadel.tbyte.com/home/index.php');
 }
 
 /** The portal address a request for scp/UserSearch.php goes to, or null when the old page should run (not a GET/HEAD, or ?legacy=1). $get is $_GET. */
