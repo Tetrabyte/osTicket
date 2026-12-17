@@ -512,7 +512,7 @@ class PortalStaffApi {
         foreach ($p['ccs'] as $cid)
             if (!User::lookup($cid))
                 throw new PortalStaffError(400, 'One of the users to copy in no longer exists.', 'bad_cc');
-        if (!$rules['enabled'] && ($p['files'] || stripos($p['message_html'], 'data:image') !== false))
+        if (!$rules['enabled'] && ($p['files'] || $p['note_files'] || stripos($p['message_html'], 'data:image') !== false))
             throw new PortalStaffError(400, 'The ticket system is set not to accept attachments.', 'no_attachments');
         $thisstaff = $st;                                   // Ticket::open() and everything it calls act as this staff member
         $vars = array(
@@ -534,12 +534,35 @@ class PortalStaffApi {
                 $msg = trim($msg . ' ' . implode(' ', $fields));
             throw new PortalStaffError(422, $msg !== '' ? $msg : 'The ticket system did not create the ticket.', 'not_created');
         }
+        $noteOut = ($p['note'] !== '' || $p['note_files']) ? self::postInternalNote($t, $st, $p) : null;      // the ticket exists now: a failure here is reported, never thrown
         $status = $t->getStatus();
         $owner = $t->getStaff();
-        return array('ok' => true, 'ticket' => array(
+        return array('ok' => true) + ($noteOut !== null ? array('note' => $noteOut) : array()) + array('ticket' => array(
             'id' => (int) $t->getId(), 'number' => (string) $t->getNumber(), 'subject' => (string) $t->getSubject(),
             'status' => $status ? (string) $status->getName() : '', 'assigned_to' => $owner ? (string) $owner->getName() : '',
             'collaborators' => count($t->getCollaborators()), 'attachments' => self::attachmentCount($t),
-        ), 'log' => 'ticket #' . (int) $t->getId() . ' ' . $t->getNumber() . ' for user #' . $p['user_id'] . ', cc ' . count($p['ccs']) . ', files ' . count($p['files']));
+        ), 'log' => 'ticket #' . (int) $t->getId() . ' ' . $t->getNumber() . ' for user #' . $p['user_id'] . ', cc ' . count($p['ccs']) . ', files ' . count($p['files'])
+            . ($noteOut !== null ? ', internal note ' . (!empty($noteOut['ok']) ? 'posted' : 'FAILED') . ' with ' . count($p['note_files']) . ' file(s)' : ''));
+    }
+
+    /**
+     * The internal note after a new ticket (2026-12-17): the text the staff member typed, with the attached files on it; with no text it is a basic note, "Attachments", that carries the files.
+     * Posted as the acting staff member with no alert. Returns {ok, id, title, attachments} or {ok:false, error}: the ticket has already been made, so a problem never undoes it.
+     */
+    static function postInternalNote($t, $st, array $p) {
+        $title = $p['note'] !== '' ? 'Internal note' : 'Attachments';
+        $html = $p['note'] !== '' ? $p['note_html'] : psd_text_to_html('Attachments');
+        $errors = array();
+        try {
+            $n = $t->postNote(array('title' => $title, 'note' => new HtmlThreadEntryBody($html), 'attachments' => $p['note_files'], 'ip_address' => (string) ($_SERVER['REMOTE_ADDR'] ?? '')), $errors, $st, false);
+            if (!$n) {
+                $msg = !empty($errors['err']) ? (string) $errors['err'] : (!empty($errors['note']) ? (string) $errors['note'] : 'The ticket system did not accept the note.');
+                return array('ok' => false, 'error' => $msg);
+            }
+            return array('ok' => true, 'id' => (int) $n->getId(), 'title' => $title, 'attachments' => (int) $n->getNumAttachments());
+        } catch (Throwable $e) {
+            error_log('portal-staff: internal note failed: ' . get_class($e) . ': ' . $e->getMessage());
+            return array('ok' => false, 'error' => 'The note could not be saved.');
+        }
     }
 }

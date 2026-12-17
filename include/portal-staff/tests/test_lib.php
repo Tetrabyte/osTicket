@@ -125,7 +125,7 @@ list($v, $e) = psd_ticket_create_post(['notice' => null] + $ok1);
 t('ticket: a missing/null notice means the default (Alert All)', $e === null && $v['notice'] === 'all');
 foreach (['everyone', '', ['all'], 'ALL'] as $i => $bn) { list($v, $e) = psd_ticket_create_post(['notice' => $bn] + $ok1); t('ticket refused: bad notice #' . $i, $v === null); }
 foreach (['all', 'user', 'none'] as $n) { list($v, $e) = psd_ticket_create_post(['notice' => $n] + $ok1); t('ticket: notice ' . $n . ' accepted', $e === null && $v['notice'] === $n); }
-t('ticket: the caller cannot set source, assignee or department (not even looked at)', array_keys(psd_ticket_create_post($ok1 + ['source' => 'Web', 'assignId' => 's9', 'deptId' => 4, 'staffId' => 9])[0]) === ['user_id', 'topic_id', 'status_id', 'subject', 'message', 'message_format', 'message_html', 'ccs', 'notice', 'files']);
+t('ticket: the caller cannot set source, assignee or department (not even looked at)', array_keys(psd_ticket_create_post($ok1 + ['source' => 'Web', 'assignId' => 's9', 'deptId' => 4, 'staffId' => 9])[0]) === ['user_id', 'topic_id', 'status_id', 'subject', 'message', 'message_format', 'message_html', 'ccs', 'notice', 'files', 'note', 'note_html', 'files_target', 'note_files']);
 t('default topic: "Request Support" wins, whatever its case or spacing', psd_default_topic([1 => 'General', 4 => ' request   SUPPORT '], 1) === 4);
 t('default topic: else osTicket\'s default when offered', psd_default_topic([1 => 'General', 2 => 'Sales'], 2) === 2);
 t('default topic: else the first offered; none -> 0', psd_default_topic([5 => 'A', 6 => 'B'], 99) === 5 && psd_default_topic([], 1) === 0);
@@ -180,5 +180,32 @@ $r = $ok1; $r['files'] = [$f1, $f2]; list($v, $e) = psd_ticket_create_post($r, 2
 $r = $ok1; list($v, $e) = psd_ticket_create_post($r); t('ticket: no files = empty list', $e === null && $v['files'] === []);
 $r = $ok1; $r['files'] = 'nope'; list($v, $e) = psd_ticket_create_post($r); t('ticket refused: files must be a list', $v === null && is_string($e));
 $r = $ok1; $r['files'] = [['name' => 'x.exe', 'data' => base64_encode('MZ')]]; list($v, $e) = psd_ticket_create_post($r, 255, 0, '.txt'); t('ticket refused: file type not allowed', $v === null && strpos($e, 'x.exe') !== false);
+// ---- internal note after the ticket + where the files go (2026-12-17)
+$f1n = ['name' => 'notes.txt', 'data' => base64_encode("hello\n")]; $f2n = ['name' => 'pic.png', 'data' => base64_encode("\x89PNG\r\n\x1a\n")];
+list($v, $e) = psd_ticket_create_post($ok1);
+t('note: no internal note by default, files stay on the ticket (old behaviour)', $e === null && $v['note'] === '' && $v['note_html'] === '' && $v['files_target'] === 'ticket' && $v['note_files'] === []);
+list($v, $e) = psd_ticket_create_post($ok1 + ['internal_note' => "Customer called twice\n\nAsk for Sam <sam@x.co>"]);
+t('note: text kept and made into html (escaped twice like the message)', $e === null && $v['note'] === "Customer called twice\n\nAsk for Sam <sam@x.co>" && $v['note_html'] === psd_text_to_html("Customer called twice\n\nAsk for Sam <sam@x.co>") && strpos($v['note_html'], '<sam@x.co>') === false);
+list($v, $e) = psd_ticket_create_post($ok1 + ['internal_note' => "  \n "]);
+t('note: blank / whitespace-only note = no note', $e === null && $v['note'] === '');
+list($v, $e) = psd_ticket_create_post($ok1 + ['internal_note' => str_repeat('a', PSD_TICKET_NOTE_MAX)]);
+t('note: exactly the maximum length is accepted', $e === null && strlen($v['note']) === PSD_TICKET_NOTE_MAX);
+list($v, $e) = psd_ticket_create_post($ok1 + ['internal_note' => str_repeat('a', PSD_TICKET_NOTE_MAX + 1)]);
+t('note refused: one character over the maximum', $v === null && strpos($e, 'internal note') !== false);
+foreach ([['x'], 5, "bad \xff utf8"] as $i => $bn) { list($v, $e) = psd_ticket_create_post($ok1 + ['internal_note' => $bn]); t('note refused: not text #' . $i, $v === null && is_string($e)); }
+list($v, $e) = psd_ticket_create_post($ok1 + ['internal_note' => "a\x00b\x07c"]);
+t('note: control characters removed', $e === null && $v['note'] === 'abc');
+$r = $ok1 + ['internal_note' => 'See attached', 'files' => [$f1n, $f2n], 'files_target' => 'note']; list($v, $e) = psd_ticket_create_post($r, 255, 1048576, '.txt, .png');
+t('note: files_target=note puts the files on the note and none on the ticket', $e === null && $v['files'] === [] && count($v['note_files']) === 2 && $v['note_files'][0]['name'] === 'notes.txt' && $v['files_target'] === 'note');
+$r = $ok1 + ['files' => [$f1n], 'files_target' => 'note']; list($v, $e) = psd_ticket_create_post($r, 255, 1048576, '.txt');
+t('note: files with no note text still go to the note (the door then posts "Attachments")', $e === null && $v['note'] === '' && count($v['note_files']) === 1 && $v['files'] === []);
+$r = $ok1 + ['files' => [$f1n], 'files_target' => 'ticket']; list($v, $e) = psd_ticket_create_post($r, 255, 1048576, '.txt');
+t('note: files_target=ticket keeps them on the ticket', $e === null && count($v['files']) === 1 && $v['note_files'] === []);
+foreach (['', 'Note', 'both', 5, ['note'], null === 0] as $i => $bt) { if ($bt === false) continue; list($v, $e) = psd_ticket_create_post($ok1 + ['files_target' => $bt]); t('note refused: bad files_target #' . $i, $v === null && strpos((string) $e, 'target') !== false); }
+$r = $ok1 + ['files' => [['name' => 'x.exe', 'data' => base64_encode('MZ')]], 'files_target' => 'note']; list($v, $e) = psd_ticket_create_post($r, 255, 0, '.txt');
+t('note refused: file type rules apply to note files too', $v === null && strpos($e, 'cannot be attached') !== false);
+$r = $ok1 + ['files' => array_fill(0, PSD_TICKET_FILES_MAX + 1, $f1n), 'files_target' => 'note']; list($v, $e) = psd_ticket_create_post($r, 0, 0, '*');
+t('note refused: file count limit applies to note files too', $v === null && strpos($e, (string) PSD_TICKET_FILES_MAX) !== false);
+$r = $ok1 + ['internal_note' => 'x']; $r2 = psd_ticket_create_post($r); t('note: caller still cannot set source/assignee/department with a note', array_keys($r2[0]) === array_keys(psd_ticket_create_post($ok1 + ['internal_note' => 'y', 'source' => 'Web', 'assignId' => 's9'])[0]));
 t('limits: the ticket request cap is bigger than the base64 of the file total, and others stay small', PSD_MAX_REQUEST_TICKET > PSD_TICKET_FILES_TOTAL * 4 / 3 && PSD_MAX_REQUEST === 262144);
 echo "\n$ok passed, $bad failed\n"; exit($bad ? 1 : 0);

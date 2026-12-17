@@ -18,6 +18,8 @@ const PSD_TICKET_SUBJECT_MAX = 255;     // the ticket form's own subject field m
 const PSD_TICKET_MESSAGE_MAX = 20000;   // characters of plain text in the first message
 const PSD_TICKET_HTML_MAX = 100000;     // characters of HTML in the first message (the portal's rich-text editor)
 const PSD_TICKET_FORMATS = ['text', 'html'];
+const PSD_TICKET_NOTE_MAX = 20000;     // characters of plain text in the internal note posted after the ticket is created (2026-12-17)
+const PSD_FILES_TARGETS = ['ticket', 'note'];   // where attachments go: the ticket's first message (default, the old behaviour) or the internal note
 const PSD_TICKET_CCS_MAX = 20;          // extra collaborators chosen by the staff member (the organisation's automatic ones are added by osTicket itself)
 const PSD_TICKET_NOTICES = ['all', 'user', 'none'];   // osTicket's own "Ticket Notice" values: Alert All / Alert to User / Do Not Send Alert
 
@@ -393,6 +395,19 @@ function psd_ticket_create_post(array $r, $subjectMax = PSD_TICKET_SUBJECT_MAX, 
     if (count($ccs) > PSD_TICKET_CCS_MAX) {
         return [null, 'At most ' . PSD_TICKET_CCS_MAX . ' extra users can be copied in.'];
     }
+    // The internal note (plain text, optional) and where the attached files go ("ticket" = the first message, the old behaviour; "note" = the internal note: with no note text it is a basic note called Attachments).
+    $note = '';
+    $rawNote = $r['internal_note'] ?? null;
+    if ($rawNote !== null && $rawNote !== '') {
+        $note = psd_clean_text($rawNote, PSD_TICKET_NOTE_MAX, true);
+        if ($note === null) {
+            return [null, 'The internal note is not valid (up to ' . PSD_TICKET_NOTE_MAX . ' characters of text).'];
+        }
+    }
+    $target = $r['files_target'] ?? 'ticket';
+    if (!is_string($target) || !in_array($target, PSD_FILES_TARGETS, true)) {
+        return [null, 'The attachment target is not valid.'];
+    }
     list($files, $ferr) = psd_ticket_files($r['files'] ?? null, (int) $maxFile, $allowedTypes, $inline);
     if ($files === null) {
         return [null, $ferr];
@@ -404,7 +419,7 @@ function psd_ticket_create_post(array $r, $subjectMax = PSD_TICKET_SUBJECT_MAX, 
     if (!is_string($notice) || !in_array($notice, PSD_TICKET_NOTICES, true)) {
         return [null, 'The ticket notice is not valid.'];
     }
-    return [['user_id' => $user, 'topic_id' => $topic, 'status_id' => $status, 'subject' => $subject, 'message' => $message, 'message_format' => $format, 'message_html' => $messageHtml, 'ccs' => $ccs, 'notice' => $notice, 'files' => $files], null];
+    return [['user_id' => $user, 'topic_id' => $topic, 'status_id' => $status, 'subject' => $subject, 'message' => $message, 'message_format' => $format, 'message_html' => $messageHtml, 'ccs' => $ccs, 'notice' => $notice, 'files' => $target === 'ticket' ? $files : [], 'note' => $note, 'note_html' => $note === '' ? '' : psd_text_to_html($note), 'files_target' => $target, 'note_files' => $target === 'note' ? $files : []], null];
 }
 
 /** The help topic the form starts on: the one named "Request Support" if it is offered, else osTicket's own default if offered, else the first. $topics = [id => name]. */
